@@ -1,0 +1,949 @@
+openapi: 3.0.3
+info:
+  title: Tildes API
+  version: 1.0.0
+  description: 'API приложения Tildes: обучение казахскому языку и админ-панель контента.
+    Авторизация — заголовок `Authorization: Token <token>` (получить: POST /api/auth/login/).'
+paths:
+  /api/auth/login/:
+    post:
+      operationId: auth_login_create
+      summary: Вход по email и паролю
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                КороткийПароль:
+                  value:
+                    password:
+                    - Введённый пароль слишком короткий.
+                  summary: Короткий пароль
+          description: 'Ошибка в полях: {"<поле>": ["сообщение", ...]}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+              examples:
+                НеверныйПароль:
+                  value:
+                    detail: Неверный email или пароль.
+                  summary: Неверный пароль
+          description: Неверный email или пароль
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Слишком много попыток с этого IP (AUTH_THROTTLE_RATE)
+  /api/auth/logout/:
+    post:
+      operationId: auth_logout_create
+      description: Удаляет токен пользователя (и сессию Django-админки, если была).
+      summary: Выход
+      tags:
+      - auth
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет заголовка Authorization или токен недействителен
+  /api/auth/me/:
+    get:
+      operationId: auth_me_retrieve
+      summary: Текущий пользователь
+      tags:
+      - auth
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет заголовка Authorization или токен недействителен
+  /api/auth/register/:
+    post:
+      operationId: auth_register_create
+      description: Создаёт пользователя и возвращает токен. Если передан X-Device-Id,
+        анонимный пользователь устройства становится аккаунтом — баллы и прогресс
+        сохраняются.
+      summary: Регистрация
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: Идентификатор устройства анонимного пользователя
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                КороткийПароль:
+                  value:
+                    password:
+                    - Введённый пароль слишком короткий.
+                  summary: Короткий пароль
+          description: 'Ошибка в полях: {"<поле>": ["сообщение", ...]}'
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Слишком много попыток с этого IP (AUTH_THROTTLE_RATE)
+  /api/cards/answer/:
+    post:
+      operationId: cards_answer_create
+      tags:
+      - cards
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/cards/complete/:
+    post:
+      operationId: cards_complete_create
+      tags:
+      - cards
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/cards/review/:
+    get:
+      operationId: cards_review_retrieve
+      description: 'Колода «Повторение»: слова из пройденных тем, трудные — чаще.'
+      tags:
+      - cards
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/leaderboard/:
+    get:
+      operationId: leaderboard_retrieve
+      tags:
+      - leaderboard
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/levels/:
+    get:
+      operationId: levels_retrieve
+      tags:
+      - levels
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/levels/{code}/content/:
+    get:
+      operationId: levels_content_retrieve
+      description: Весь контент уровня одним запросом — фронтенд грузит его при старте.
+      parameters:
+      - in: path
+        name: code
+        schema:
+          type: string
+        required: true
+      tags:
+      - levels
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/levels/{code}/modules/:
+    get:
+      operationId: levels_modules_retrieve
+      parameters:
+      - in: path
+        name: code
+        schema:
+          type: string
+        required: true
+      tags:
+      - levels
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/modules/{id}/:
+    get:
+      operationId: modules_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - modules
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/modules/{id}/quiz/:
+    post:
+      operationId: modules_quiz_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - modules
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/panel/dashboard/:
+    get:
+      operationId: panel_dashboard_retrieve
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/lessons/{id}/:
+    get:
+      operationId: panel_lessons_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: panel_lessons_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: panel_lessons_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/panel/lessons/{id}/blocks/:
+    post:
+      operationId: panel_lessons_blocks_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/lessons/{id}/blocks/{block}/:
+    delete:
+      operationId: panel_lessons_blocks_destroy
+      description: Удаляет блок вместе с его содержимым (слова, правило, текст или
+        тест урока).
+      parameters:
+      - in: path
+        name: block
+        schema:
+          type: string
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/panel/lessons/{id}/blocks/reorder/:
+    post:
+      operationId: panel_lessons_blocks_reorder_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/lessons/{id}/grammar/:
+    get:
+      operationId: panel_lessons_grammar_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    put:
+      operationId: panel_lessons_grammar_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/lessons/{id}/publish/:
+    post:
+      operationId: panel_lessons_publish_create
+      description: Публикует урок и его содержимое. Если не все пункты «Готовности
+        к публикации» выполнены — 400 со списком пунктов (ok — булевы значения).
+      summary: Опубликовать урок
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: Урок опубликован — подробности урока, как в GET /api/panel/lessons/{id}/
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishRefused'
+              examples:
+                НеГотов:
+                  value:
+                    detail: Урок не готов к публикации
+                    readiness:
+                      ok: false
+                      items:
+                      - key: title_ru
+                        ok: true
+                        label: Название по-русски
+                      - key: cards
+                        ok: false
+                        label: 'Карточки: минимум 10 (сейчас 3)'
+                  summary: Не готов
+          description: Урок не готов к публикации
+        '401':
+          description: Нет токена или токен недействителен
+        '403':
+          description: Пользователь не admin / editor
+        '404':
+          description: Урок не найден
+  /api/panel/lessons/{id}/text-quiz/:
+    get:
+      operationId: panel_lessons_text_quiz_retrieve
+      description: Текст для чтения и тест к нему — один экран в макете (6 · Текст
+        и тест).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    put:
+      operationId: panel_lessons_text_quiz_update
+      description: Текст для чтения и тест к нему — один экран в макете (6 · Текст
+        и тест).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/lessons/{id}/words/:
+    get:
+      operationId: panel_lessons_words_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: panel_lessons_words_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/lessons/{id}/words/bulk/:
+    post:
+      operationId: panel_lessons_words_bulk_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/lessons/{id}/words/import/:
+    post:
+      operationId: panel_lessons_words_import_create
+      description: 'CSV: kz;ru;part_of_speech;example_kz;example_ru — одна строка
+        = одна карточка.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/levels/:
+    get:
+      operationId: panel_levels_retrieve
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: panel_levels_create
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/levels/{code}/:
+    patch:
+      operationId: panel_levels_partial_update
+      parameters:
+      - in: path
+        name: code
+        schema:
+          type: string
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/levels/{code}/modules/:
+    get:
+      operationId: panel_levels_modules_retrieve
+      parameters:
+      - in: path
+        name: code
+        schema:
+          type: string
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: panel_levels_modules_create
+      parameters:
+      - in: path
+        name: code
+        schema:
+          type: string
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/levels/{code}/modules/reorder/:
+    post:
+      operationId: panel_levels_modules_reorder_create
+      parameters:
+      - in: path
+        name: code
+        schema:
+          type: string
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/media/:
+    post:
+      operationId: panel_media_create
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/modules/{module_id}/lessons/:
+    post:
+      operationId: panel_modules_lessons_create
+      parameters:
+      - in: path
+        name: module_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/modules/{id}/:
+    patch:
+      operationId: panel_modules_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/search/:
+    get:
+      operationId: panel_search_retrieve
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/panel/words/{id}/:
+    patch:
+      operationId: panel_words_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: panel_words_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/progress/:
+    get:
+      operationId: progress_retrieve
+      description: Формат повторяет состояние фронтенда (src/store/progress.jsx).
+      tags:
+      - progress
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: progress_partial_update
+      description: Формат повторяет состояние фронтенда (src/store/progress.jsx).
+      tags:
+      - progress
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/progress/reset/:
+    post:
+      operationId: progress_reset_create
+      tags:
+      - progress
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/topics/read/:
+    post:
+      operationId: topics_read_create
+      tags:
+      - topics
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+components:
+  schemas:
+    Detail:
+      type: object
+      properties:
+        detail:
+          type: string
+      required:
+      - detail
+    KeyEnum:
+      enum:
+      - title_ru
+      - cards
+      - grammar
+      - text
+      - quiz
+      type: string
+      description: |-
+        * `title_ru` - title_ru
+        * `cards` - cards
+        * `grammar` - grammar
+        * `text` - text
+        * `quiz` - quiz
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 128
+      required:
+      - email
+      - password
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          description: 'Передавайте в заголовке Authorization: Token <token>'
+        user:
+          $ref: '#/components/schemas/User'
+        redirect:
+          type: string
+          description: 'Только для сотрудников: /django-admin/'
+      required:
+      - token
+      - user
+    MeResponse:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+      required:
+      - user
+    Ok:
+      type: object
+      properties:
+        ok:
+          type: boolean
+      required:
+      - ok
+    PublishRefused:
+      type: object
+      properties:
+        detail:
+          type: string
+        readiness:
+          $ref: '#/components/schemas/Readiness'
+      required:
+      - detail
+      - readiness
+    Readiness:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReadinessItem'
+        ok:
+          type: boolean
+          description: true — все пункты выполнены, урок можно публиковать
+      required:
+      - items
+      - ok
+    ReadinessItem:
+      type: object
+      properties:
+        key:
+          $ref: '#/components/schemas/KeyEnum'
+        ok:
+          type: boolean
+        label:
+          type: string
+      required:
+      - key
+      - label
+      - ok
+    RegisterRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 128
+        name:
+          type: string
+          maxLength: 80
+      required:
+      - email
+      - password
+    RoleEnum:
+      enum:
+      - student
+      - editor
+      - admin
+      type: string
+      description: |-
+        * `student` - student
+        * `editor` - editor
+        * `admin` - admin
+    TokenResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          description: 'Передавайте в заголовке Authorization: Token <token>'
+        user:
+          $ref: '#/components/schemas/User'
+      required:
+      - token
+      - user
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        points:
+          type: integer
+        level:
+          type: string
+          nullable: true
+          description: Код текущего уровня, например b2
+        is_staff:
+          type: boolean
+          description: Сотрудник (admin / editor) — фронтенд ведёт его в админку
+        date_joined:
+          type: string
+          format: date-time
+      required:
+      - date_joined
+      - email
+      - id
+      - is_staff
+      - level
+      - name
+      - points
+      - role
+  securitySchemes:
+    tokenAuth:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: Token-based authentication with required prefix "Token"
