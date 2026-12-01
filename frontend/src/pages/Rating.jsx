@@ -1,149 +1,140 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { api } from '../api/client.js'
 import Icon from '../components/Icon.jsx'
-import { useContent } from '../store/content.jsx'
-import { POINTS, RANKS, rankOf, streakOf, useProgress } from '../store/progress.jsx'
+import { TopBar } from '../components/StudentLayout.jsx'
+import { Avatar, DemoNote, Spinner } from '../components/ui.jsx'
+import { RANKS, rankOf, useProgress } from '../store/progress.jsx'
+
+// Figma «Ученик · Рейтинг»: пьедестал, таблица, своё место. Данные — GET /api/leaderboard/.
+// Фильтры «Неделя / По региону» — после задачи 2 (регион) и истории баллов.
 
 export default function Rating() {
-  const { allWords } = useContent()
-  const { points, name, wordStats, activeDays, reset, setName } = useProgress()
-  const rank = rankOf(points)
-  const learned = allWords.filter((w) => wordStats[w.id]?.learned).length
-
+  const { points, name } = useProgress()
   const [board, setBoard] = useState(null)
-  const [boardError, setBoardError] = useState(false)
-  const [draft, setDraft] = useState(name)
-  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(false)
+  const [tab, setTab] = useState('all')
 
-  const loadBoard = () =>
+  useEffect(() => {
     api
       .leaderboard()
       .then((b) => {
         setBoard(b)
-        setBoardError(false)
+        setError(false)
       })
-      .catch(() => setBoardError(true))
-
-  // Перезагружаем таблицу, когда меняются свои баллы или имя
-  useEffect(() => {
-    loadBoard()
+      .catch(() => setError(true))
   }, [points, name])
 
-  useEffect(() => setDraft(name), [name])
-
   const me = board?.find((u) => u.me)
-
-  const saveName = async (e) => {
-    e.preventDefault()
-    setSaving(true)
-    try {
-      await setName(draft.trim())
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const onReset = () => {
-    if (window.confirm('Сбросить весь прогресс и баллы?')) reset()
-  }
+  const top = board?.slice(0, 3) || []
+  const order = [top[1], top[0], top[2]].filter(Boolean)
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <Link to="/home" className="back-link">
-          <Icon name="back" size={18} /> Главная
-        </Link>
-        <h1 className="h1">Рейтинг</h1>
-      </div>
-
-      <div className="rating-hero card">
-        <div className="rating-place">
-          <span className="small">Ваше место</span>
-          <b>{me ? `#${me.place}` : '—'}</b>
+    <>
+      <TopBar title="Рейтинг" sub="Ученики с наибольшим числом баллов">
+        <div className="seg hide-mobile">
+          {[
+            ['all', 'Всё время'],
+            ['week', 'Неделя'],
+            ['region', 'Мой регион'],
+          ].map(([k, t]) => (
+            <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+              {t}
+            </button>
+          ))}
         </div>
-        <div className="rating-main">
-          <span className="rank-title">
-            {rank.title} <span className="muted">· {rank.ru}</span>
-          </span>
-          <b className="rating-points">{points} баллов</b>
-          <div className="bar bar-light">
-            <div className="bar-fill" style={{ width: `${rank.pct * 100}%` }} />
+      </TopBar>
+      <div className="content">
+        <div className="grow">
+          {tab !== 'all' && <DemoNote task="задача 2">Фильтры по неделе и региону появятся на сервере — пока показан общий рейтинг.</DemoNote>}
+          {error && <p className="error-text">Не удалось загрузить рейтинг.</p>}
+          {!board && !error && <Spinner />}
+          {board && board.length > 0 && (
+            <>
+              <div className="podium">
+                {order.map((u) => (
+                  <div key={u.place} className={u.place === 1 ? 'first' : ''} style={{ minHeight: u.place === 1 ? 220 : 180 }}>
+                    <span style={{ fontSize: 28 }}>{['🥇', '🥈', '🥉'][u.place - 1]}</span>
+                    <Avatar name={u.name} size={u.place === 1 ? 64 : 48} />
+                    <b>{u.me ? 'Вы' : u.name}</b>
+                    <span className="muted t-small">{u.points.toLocaleString('ru')} баллов</span>
+                  </div>
+                ))}
+              </div>
+              {me && (
+                <div className="my-place">
+                  <b className="c-brand t-h2">#{me.place}</b>
+                  <span className="grow">
+                    <b>Ваше место</b>
+                    <br />
+                    <span className="t-small muted">{rankOf(me.points).title}</span>
+                  </span>
+                  <b>{me.points.toLocaleString('ru')}</b>
+                </div>
+              )}
+              <div className="ui-card pad-0 table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 60 }}>#</th>
+                      <th>Ученик</th>
+                      <th className="hide-sm">Ранг</th>
+                      <th className="num">Баллы</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {board.map((u) => (
+                      <tr key={u.place} className={u.me ? 'sel' : ''}>
+                        <td>
+                          <b className={u.place <= 3 ? 'c-flame' : 'muted'}>{u.place}</b>
+                        </td>
+                        <td>
+                          <span className="row" style={{ gap: 10 }}>
+                            <Avatar name={u.name} size={32} />
+                            <b>{u.me ? `${u.name} (вы)` : u.name}</b>
+                          </span>
+                        </td>
+                        <td className="hide-sm muted">{rankOf(u.points).title}</td>
+                        <td className="num">{u.points.toLocaleString('ru')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+          {board && board.length === 0 && <p className="muted">Пока никого нет — станьте первым!</p>}
+        </div>
+        <aside className="aside">
+          <div className="ui-card pad-20 col" style={{ gap: 10 }}>
+            <h3 className="t-h3">Ранги</h3>
+            {RANKS.map((r) => (
+              <div key={r.title} className="row-between" style={{ fontWeight: rankOf(points).title === r.title ? 700 : 500 }}>
+                <span className="row" style={{ gap: 8 }}>
+                  {rankOf(points).title === r.title && <Icon name="star" size={16} className="c-gold" />}
+                  {r.title} <span className="muted t-small">· {r.ru}</span>
+                </span>
+                <span className="muted">{r.min}+</span>
+              </div>
+            ))}
           </div>
-          <span className="small">
-            {rank.next ? `До уровня «${rank.next.title}» — ${rank.toNext} баллов` : 'Максимальный уровень!'}
-          </span>
-        </div>
-      </div>
-
-      <form className="card name-form" onSubmit={saveName}>
-        <label htmlFor="name">Имя в таблице лидеров</label>
-        <div className="name-row">
-          <input
-            id="name"
-            value={draft}
-            maxLength={60}
-            placeholder="Например, Айгерим"
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          <button className="btn btn-primary" disabled={saving || draft.trim() === name}>
-            {saving ? '…' : 'Сохранить'}
-          </button>
-        </div>
-      </form>
-
-      <div className="stats-row">
-        <div className="stat">
-          <Icon name="fire" size={18} />
-          <b>{streakOf(activeDays)}</b>
-          <span>дней подряд</span>
-        </div>
-        <div className="stat">
-          <Icon name="check" size={18} />
-          <b>{learned}</b>
-          <span>слов выучено</span>
-        </div>
-      </div>
-
-      <h2 className="h2">Таблица лидеров</h2>
-      <div className="card leaderboard">
-        {boardError && <p className="muted lb-empty">Не удалось загрузить таблицу</p>}
-        {!board && !boardError && <p className="muted lb-empty">Загружаем…</p>}
-        {board?.map((u) => (
-          <div key={u.place} className={`lb-row ${u.me ? 'me' : ''}`}>
-            <span className={`lb-place p${u.place}`}>{u.place}</span>
-            <span className="lb-avatar">{u.name[0]}</span>
-            <span className="lb-name">
-              {u.name}
-              {u.me && <span className="muted"> · вы</span>}
-            </span>
-            <span className="lb-points">{u.points}</span>
+          <div className="ui-card pad-20 col" style={{ gap: 10 }}>
+            <h3 className="t-h3">Как получить баллы</h3>
+            {[
+              ['«Я выучил» на карточке', '+10'],
+              ['«Учить ещё раз»', '+2'],
+              ['Тема карточек впервые', '+30'],
+              ['Повторение темы', '+10'],
+              ['Правильный ответ в тесте', '+5'],
+              ['Звонок', '+20'],
+            ].map(([a, b]) => (
+              <div key={a} className="row-between">
+                <span className="muted">{a}</span>
+                <b className="c-brand">{b}</b>
+              </div>
+            ))}
           </div>
-        ))}
+        </aside>
       </div>
-
-      <h2 className="h2">Как начисляются баллы</h2>
-      <div className="card rules">
-        <div><span>«Я выучил»</span><b>+{POINTS.learned}</b></div>
-        <div><span>«Учить ещё раз»</span><b>+{POINTS.again}</b></div>
-        <div><span>Тема карточек пройдена впервые</span><b>+{POINTS.topicFirst}</b></div>
-        <div><span>Повторное прохождение / повторение</span><b>+{POINTS.topicRepeat}</b></div>
-        <div><span>Правильный ответ в тесте (сверх лучшего)</span><b>+{POINTS.quizCorrect}</b></div>
-      </div>
-
-      <h2 className="h2">Уровни</h2>
-      <div className="ranks">
-        {RANKS.map((r, i) => (
-          <div key={r.title} className={`rank-pill ${i <= rank.index ? 'reached' : ''}`}>
-            <b>{r.title}</b>
-            <span className="small">{r.min}+</span>
-          </div>
-        ))}
-      </div>
-
-      <button className="btn btn-link" onClick={onReset}>
-        Сбросить прогресс
-      </button>
-    </div>
+    </>
   )
 }

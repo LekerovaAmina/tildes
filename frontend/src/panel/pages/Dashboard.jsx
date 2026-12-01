@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom'
 import { panelApi } from '../../api/client.js'
 import Icon from '../../components/Icon.jsx'
+import { DemoNote } from '../../components/ui.jsx'
+import { OnlineList } from './People.jsx'
 import { Badge, Loading, PageHead, formatWhen, useCrumbs, useLoad } from '../ui.jsx'
 
 // 1 · Дашборд
@@ -96,6 +98,20 @@ export default function Dashboard() {
                 ))}
               </div>
             </div>
+          </section>
+
+          <section className="p-card">
+            <div className="p-card-head">
+              <div>
+                <h2>Онлайн сейчас</h2>
+                <p className="p-muted">Кто на сайте за последние 5 минут</p>
+              </div>
+              <Link to="/admin/online" className="p-btn">
+                Все
+              </Link>
+            </div>
+            <DemoNote task="задача 11">Демо-данные — last_seen пока не хранится.</DemoNote>
+            <OnlineList compact />
           </section>
 
           <section className="p-card">

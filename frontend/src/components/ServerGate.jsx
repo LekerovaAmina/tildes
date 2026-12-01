@@ -22,7 +22,7 @@ export default function ServerGate({ children }) {
             Запустите бэкенд: <code>docker compose -f infra/docker-compose.yml up</code> (или <code>python manage.py runserver</code> в папке <code>backend</code>) и
             обновите страницу.
           </p>
-          <button className="btn btn-primary btn-lg" onClick={retry}>
+          <button className="ui-btn ui-btn-primary ui-btn-l" onClick={retry}>
             <Icon name="repeat" size={18} /> Повторить
           </button>
         </div>

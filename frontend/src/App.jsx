@@ -1,16 +1,16 @@
 import { useEffect } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import Layout from './components/Layout.jsx'
-import Landing from './pages/Landing.jsx'
-import Soon from './pages/Soon.jsx'
-import Home from './pages/Home.jsx'
-import CardsHub from './pages/CardsHub.jsx'
-import CardSession from './pages/CardSession.jsx'
-import TopicsList from './pages/TopicsList.jsx'
-import TopicDetail from './pages/TopicDetail.jsx'
-import Rating from './pages/Rating.jsx'
 import RequireAuth from './components/RequireAuth.jsx'
+import StudentLayout from './components/StudentLayout.jsx'
 import AuthPage from './pages/AuthPage.jsx'
+import { ForgotPassword, ResetPassword } from './pages/ForgotPassword.jsx'
+import Home from './pages/Home.jsx'
+import Lesson from './pages/Lesson.jsx'
+import LessonStep from './pages/LessonStep.jsx'
+import ReviewRoute from './pages/CardSession.jsx'
+import { CallPage, CallReport, CallsPage } from './pages/Call.jsx'
+import Profile from './pages/Profile.jsx'
+import Rating from './pages/Rating.jsx'
 import PanelLayout from './panel/PanelLayout.jsx'
 import Dashboard from './panel/pages/Dashboard.jsx'
 import Levels from './panel/pages/Levels.jsx'
@@ -19,6 +19,9 @@ import CardsEditor from './panel/pages/CardsEditor.jsx'
 import GrammarEditor from './panel/pages/GrammarEditor.jsx'
 import TextQuizEditor from './panel/pages/TextQuizEditor.jsx'
 import Placeholder from './panel/pages/Placeholder.jsx'
+import { AiQueue, Audit, Online, Scenarios, Users } from './panel/pages/People.jsx'
+
+// Маршруты UI v2 (Figma «Tildes — UI/UX v2»).
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation()
@@ -33,14 +36,21 @@ export default function App() {
     <>
       <ScrollToTop />
       <Routes>
-        {/* Вход и регистрация — /auth и /auth?mode=register; /login и /register — короткие адреса */}
+        {/* Вход, регистрация, восстановление пароля */}
         <Route path="/auth" element={<AuthPage />} />
         <Route path="/login" element={<Navigate to="/auth" replace />} />
         <Route path="/register" element={<Navigate to="/auth?mode=register" replace />} />
-        {/* Админ-панель (макет Figma «Tildes — админ-панель») — только admin / editor.
-            Стандартная Django-админка — /django-admin/ */}
+        <Route path="/forgot" element={<ForgotPassword />} />
+        <Route path="/reset" element={<ResetPassword />} />
+
+        {/* Админ-панель и кабинет учителя — только admin / editor */}
         <Route path="/admin" element={<PanelLayout />}>
           <Route index element={<Dashboard />} />
+          <Route path="online" element={<Online />} />
+          <Route path="users" element={<Users />} />
+          <Route path="audit" element={<Audit />} />
+          <Route path="scenarios" element={<Scenarios />} />
+          <Route path="ai" element={<AiQueue />} />
           <Route path="levels" element={<Levels />} />
           <Route path="levels/:code" element={<Levels />} />
           <Route path="lessons/:id" element={<LessonBuilder />} />
@@ -52,20 +62,27 @@ export default function App() {
           <Route path="writing" element={<Placeholder section="writing" />} />
         </Route>
         <Route path="/panel/*" element={<Navigate to="/admin" replace />} />
+
+        {/* Ученик */}
         <Route element={<RequireAuth />}>
-          <Route path="/" element={<Landing />} />
-          <Route path="/soon/:level" element={<Soon />} />
-          <Route element={<Layout />}>
+          {/* Шаги урока — в «плеере» без меню */}
+          <Route path="/lessons/:id/step/:step" element={<LessonStep />} />
+          <Route path="/lessons/:id/call" element={<CallPage />} />
+          <Route path="/lessons/:id/call/report" element={<CallReport />} />
+          <Route path="/review" element={<ReviewRoute />} />
+          <Route element={<StudentLayout />}>
             <Route path="/home" element={<Home />} />
-            <Route path="/cards" element={<CardsHub />} />
-            <Route path="/cards/review" element={<CardSession review />} />
-            <Route path="/cards/:id" element={<CardSession />} />
-            <Route path="/topics" element={<TopicsList />} />
-            <Route path="/topics/:id" element={<TopicDetail />} />
+            <Route path="/lessons/:id" element={<Lesson />} />
+            <Route path="/calls" element={<CallsPage />} />
             <Route path="/rating" element={<Rating />} />
+            <Route path="/profile" element={<Profile />} />
           </Route>
+          {/* старые адреса */}
+          <Route path="/cards/*" element={<Navigate to="/review" replace />} />
+          <Route path="/topics/*" element={<Navigate to="/home" replace />} />
         </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="/" element={<Navigate to="/home" replace />} />
+        <Route path="*" element={<Navigate to="/home" replace />} />
       </Routes>
     </>
   )

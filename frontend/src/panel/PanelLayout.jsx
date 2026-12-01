@@ -8,7 +8,7 @@ import './panel.css'
 
 // Каркас админ-панели по макету Figma: меню слева, сверху хлебные крошки, поиск и уровень.
 
-const ROLE = { admin: 'admin', editor: 'редактор', student: 'ученик' }
+const ROLE = { admin: 'админ', editor: 'учитель', teacher: 'учитель', student: 'ученик' }
 
 export default function PanelLayout() {
   const { status, user, logout } = useAuth()
@@ -41,28 +41,36 @@ export default function PanelLayout() {
           <span className="logo-mark">T</span>
           <span>
             <b>Tildes</b>
-            <small>Админ-панель</small>
+            <small>{user.role === 'admin' ? 'Админ-панель' : 'Кабинет учителя'}</small>
           </span>
         </Link>
 
         <nav className="p-nav">
           <span className="p-nav-group">Обзор</span>
           <NavLink to="/admin" end className="p-nav-link">
-            <Icon name="home" size={18} /> Дашборд
+            <Icon name="grid" size={18} /> Дашборд
           </NavLink>
+          <NavLink to="/admin/online" className="p-nav-link">
+            <Icon name="eye" size={18} /> Онлайн <span className="p-nav-count">5</span>
+          </NavLink>
+          {user.role === 'admin' && (
+            <NavLink to="/admin/users" className="p-nav-link">
+              <Icon name="users" size={18} /> Пользователи
+            </NavLink>
+          )}
           <span className="p-nav-group">Контент</span>
           <NavLink to="/admin/levels" className={({ isActive }) => `p-nav-link ${isActive || location.pathname.startsWith('/admin/lessons') ? 'active' : ''}`}>
-            <Icon name="layers" size={18} /> Уровни и модули
+            <Icon name="layers" size={18} /> Уровни и уроки
           </NavLink>
-          <span className="p-nav-group">Скоро</span>
-          <NavLink to="/admin/listening" className="p-nav-link">
-            <Icon name="headphones" size={18} /> Аудирование
+          <NavLink to="/admin/scenarios" className="p-nav-link">
+            <Icon name="phone" size={18} /> Сценарии звонков
           </NavLink>
-          <NavLink to="/admin/speaking" className="p-nav-link">
-            <Icon name="mic" size={18} /> Говорение
+          <NavLink to="/admin/ai" className="p-nav-link">
+            <Icon name="sparkle" size={18} /> ИИ-проверка
           </NavLink>
-          <NavLink to="/admin/writing" className="p-nav-link">
-            <Icon name="pen" size={18} /> Письмо
+          <span className="p-nav-group">Система</span>
+          <NavLink to="/admin/audit" className="p-nav-link">
+            <Icon name="clock" size={18} /> Журнал действий
           </NavLink>
         </nav>
 
