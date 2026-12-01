@@ -2,8 +2,8 @@
 /* Цвета и шрифт — те же токены, что у сайта (styles.css) */
 
 .panel {
-  --side-w: 248px;
-  --p-bg: #f8f7fd;
+  --side-w: 264px;
+  --p-bg: #f6f6f9;
   --amber: #f2c94c;
   --amber-bg: #fff6d6;
   --amber-text: #8a6100;
@@ -673,4 +673,20 @@
   .p-rows-head { display: none; }
   .p-row-edit { grid-template-columns: 18px 1fr 34px; }
   .p-row-edit input:nth-of-type(n + 2) { grid-column: 2; }
+}
+
+/* ---- UI v2: пользователи, онлайн, сценарии ---- */
+.p-nav-count { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: var(--green); color: #fff; font-size: 11px; line-height: 14px; font-weight: 600; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; width: 420px; max-width: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 24px; background: #fff; box-shadow: var(--shadow-pop); }
+.role-opt { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); cursor: pointer; }
+.role-opt.on { border: 1.5px solid var(--brand); background: var(--brand-50); }
+.role-opt input { margin-top: 3px; accent-color: var(--brand); }
+.online-dot { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; background: #22c55e; border: 2px solid #fff; }
+.filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; }
+.scenario-row { display: flex; gap: 12px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.scenario-row:last-of-type { border-bottom: 0; }
+.p-content .demo-note { margin-bottom: 0; }
+@media (max-width: 767px) {
+  .filters { grid-template-columns: 1fr; }
+  .p-content .hide-sm { display: none; }
 }
