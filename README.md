@@ -38,8 +38,6 @@ docker compose -f infra/docker-compose.yml down                           # ос
 docker compose -f infra/docker-compose.yml down -v                        # остановить и удалить базу
 ```
 
-Подробный разбор каждого файла — в `DOCKER_GUIDE.md`.
-
 ## Запуск без Docker (запасной вариант)
 
 Нужны Python 3.10+, Node.js 18+ и запущенный PostgreSQL 16 (как создать базу — `backend/README.md`, раздел «База данных»).
