@@ -7,22 +7,6 @@ const BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 // Адрес страницы на бэкенде (например, Django-админки /django-admin/)
 export const serverUrl = (path) => `${BASE}${path}`
 
-const DEVICE_KEY = 'tildes-device-id'
-
-// id устройства: бэкенд переносит анонимный прогресс устройства в аккаунт при регистрации
-function deviceId() {
-  try {
-    let id = localStorage.getItem(DEVICE_KEY)
-    if (!id) {
-      id = crypto.randomUUID()
-      localStorage.setItem(DEVICE_KEY, id)
-    }
-    return id
-  } catch {
-    return 'anonymous'
-  }
-}
-
 // Токен входа (POST /api/auth/login/ или /register/, backend/learning/auth.py)
 const TOKEN_KEY = 'tildes-auth-token'
 
@@ -52,7 +36,7 @@ export function errorText(err) {
 }
 
 async function request(path, { method = 'GET', body } = {}) {
-  const headers = { 'Content-Type': 'application/json', 'X-Device-Id': deviceId() }
+  const headers = { 'Content-Type': 'application/json' }
   const token = getToken()
   if (token) headers.Authorization = `Token ${token}`
   const res = await fetch(`${BASE}/api${path}`, {

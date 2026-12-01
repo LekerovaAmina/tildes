@@ -81,7 +81,7 @@ export default function Dashboard() {
           <section className="p-card">
             <h2>Активность учеников</h2>
             <div className="p-activity">
-              <Stat label="Учеников с аккаунтом" value={data.activity.students} sub={`ещё ${data.activity.anonymous} без входа`} flat />
+              <Stat label="Учеников" value={data.activity.students} flat /> 
               <Stat label="Занимались сегодня" value={data.activity.active_today} flat />
               <Stat label="За 7 дней" value={data.activity.active_week} flat />
               <div className="p-top-students">

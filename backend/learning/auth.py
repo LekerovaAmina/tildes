@@ -4,9 +4,6 @@ POST /api/auth/register/  {email, password, name?}  → {token, user}
 POST /api/auth/login/     {email, password}         → {token, user}
 POST /api/auth/logout/    (Authorization: Token …)   → токен удаляется
 GET  /api/auth/me/        (Authorization: Token …)   → {user}
-
-Если при регистрации передан X-Device-Id и у устройства уже есть прогресс, анонимный
-пользователь устройства превращается в аккаунт — баллы и прогресс сохраняются.
 """
 
 from django.contrib.auth import authenticate, password_validation
@@ -14,18 +11,16 @@ from django.contrib.auth import login as django_login
 from django.contrib.auth import logout as django_logout
 from django.contrib.auth.models import update_last_login
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.authtoken.models import Token
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema
 from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
-from . import services
 from .models import User
 
 
@@ -60,8 +55,6 @@ class RegisterSerializer(serializers.Serializer):
 
     def validate_email(self, value):
         email = value.strip().lower()
-        if email.endswith('@' + User.DEVICE_EMAIL_DOMAIN):
-            raise serializers.ValidationError('Этот email нельзя использовать.')
         if User.objects.filter(email=email).exists():
             raise serializers.ValidationError('Пользователь с таким email уже зарегистрирован.')
         return email
@@ -126,11 +119,8 @@ NOT_AUTHENTICATED = OpenApiResponse(DetailSerializer, description='Нет заг
 @extend_schema(
     tags=['auth'],
     summary='Регистрация',
-    description='Создаёт пользователя и возвращает токен. Если передан X-Device-Id, анонимный '
-                'пользователь устройства становится аккаунтом — баллы и прогресс сохраняются.',
+    description='Создаёт пользователя и возвращает токен.',
     auth=[],
-    parameters=[OpenApiParameter('X-Device-Id', str, OpenApiParameter.HEADER, required=False,
-                                 description='Идентификатор устройства анонимного пользователя')],
     request=RegisterSerializer,
     responses={201: TokenResponseSerializer, 400: VALIDATION_ERROR, 429: THROTTLED},
 )
@@ -142,21 +132,9 @@ def register(request):
     s.is_valid(raise_exception=True)
     data = s.validated_data
 
-    with transaction.atomic():
-        user = None
-        device_id = request.headers.get('X-Device-Id', '').strip()[:64]
-        if device_id:
-            # Анонимный пользователь устройства становится аккаунтом — прогресс не теряется
-            user = User.objects.select_for_update().filter(email=services.device_email(device_id)).first()
-        if user is not None:
-            user.email = data['email']
-            if data.get('name'):
-                user.display_name = data['name']
-        else:
-            user = User(email=data['email'], display_name=data.get('name', ''))
-        user.set_password(data['password'])
-        user.save()
-
+    user = User(email=data['email'], display_name=data.get('name', ''))
+    user.set_password(data['password'])
+    user.save()
     return token_response(user, status.HTTP_201_CREATED)
 
 

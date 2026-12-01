@@ -3,7 +3,8 @@ from django.db.models import F
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.authentication import TokenAuthentication
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
@@ -39,23 +40,9 @@ from .serializers import (
 READ_FIELDS = {'words': 'words_read', 'grammar': 'grammar_read', 'text': 'text_read'}
 
 
-def token_user(request):
-    """Пользователь по заголовку Authorization: Token <key> (см. learning/auth.py) или None."""
-    if not request.headers.get('Authorization'):
-        return None
-    result = TokenAuthentication().authenticate(request)  # неверный токен → 401
-    return result[0] if result else None
-
-
 def get_user(request):
-    """Вошедший пользователь (токен), иначе — анонимный пользователь устройства (X-Device-Id)."""
-    user = token_user(request)
-    if user is not None:
-        return user
-    device_id = request.headers.get('X-Device-Id', '').strip()
-    if not device_id:
-        raise ValidationError({'detail': 'Нужен заголовок X-Device-Id'})
-    return services.user_for_device(device_id[:64])
+    """Вошедший пользователь. Токен проверяют декораторы view: без него ответ 401 ещё до этой функции."""
+    return request.user
 
 
 def validated(serializer_class, request):
@@ -130,6 +117,8 @@ def open_session(user):
 
 
 @api_view(['GET'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
 def cards_review(request):
     """Колода «Повторение»: слова из пройденных тем, трудные — чаще."""
     user = get_user(request)
@@ -151,6 +140,8 @@ def cards_review(request):
 
 
 @api_view(['POST'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
 @transaction.atomic
 def cards_answer(request):
     user = get_user(request)
@@ -181,6 +172,8 @@ def cards_answer(request):
 
 
 @api_view(['POST'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
 @transaction.atomic
 def cards_complete(request):
     user = get_user(request)
@@ -216,6 +209,8 @@ def cards_complete(request):
 # ---------- Темы ----------
 
 @api_view(['POST'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
 @transaction.atomic
 def quiz_submit(request, pk):
     user = get_user(request)
@@ -254,6 +249,8 @@ def quiz_submit(request, pk):
 
 
 @api_view(['POST'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
 @transaction.atomic
 def topic_read(request):
     user = get_user(request)
@@ -276,6 +273,8 @@ def completed_modules(user):
 
 
 @api_view(['GET', 'PATCH'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
 def progress(request):
     """Формат повторяет состояние фронтенда (src/store/progress.jsx)."""
     user = get_user(request)
@@ -319,6 +318,8 @@ def progress(request):
 
 
 @api_view(['POST'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
 @transaction.atomic
 def progress_reset(request):
     user = get_user(request)
@@ -333,12 +334,11 @@ def progress_reset(request):
 
 
 @api_view(['GET'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
 def leaderboard(request):
-    me = token_user(request)
-    device_id = request.headers.get('X-Device-Id', '').strip()[:64]
-    my_email = me.email if me else (services.device_email(device_id) if device_id else None)
     top = User.objects.filter(is_active=True, role=User.Role.STUDENT).order_by('-points', 'date_joined')[:50]
     return Response([
-        {'place': i + 1, 'name': u.display_name or 'Аноним', 'points': u.points, 'me': u.email == my_email}
+        {'place': i + 1, 'name': u.display_name or 'Аноним', 'points': u.points, 'me': u.pk == request.user.pk}
         for i, u in enumerate(top)
     ])

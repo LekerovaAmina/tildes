@@ -46,21 +46,6 @@ def rank_of(points):
     }
 
 
-# ---------- Пользователь устройства ----------
-
-def device_email(device_id):
-    return f'{device_id.lower()}@{User.DEVICE_EMAIL_DOMAIN}'
-
-
-def user_for_device(device_id):
-    """MVP без регистрации: id устройства превращается в пользователя с техническим email."""
-    email = device_email(device_id)
-    user = User.objects.filter(email=email).first()
-    if user is None:
-        user = User.objects.create_user(email)  # без пароля — войти в админку им нельзя
-    return user
-
-
 # ---------- Баллы и активность ----------
 
 def award(user, amount, reason, source=None):
