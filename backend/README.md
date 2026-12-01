@@ -5,7 +5,7 @@ Django 5.1 + Django REST Framework + django-cors-headers + drf-spectacular. Ба
 ## Установка
 
 **Через Docker (рекомендуется)** — из корня репозитория: `docker compose --env-file .env -f infra/docker-compose.yml up --build`.
-Контейнер `core` сам выполняет `migrate`, `load_content` и `ensure_admin`. Подробнее — корневой `README.md` и `DOCKER_GUIDE.md`.
+Контейнер `core` сам выполняет `migrate`, `load_content` и `ensure_admin`. Подробнее — корневой `README.md`.
 Команды Django в Docker: `docker compose -f infra/docker-compose.yml exec core python manage.py <команда>`.
 
 **Без Docker (запасной вариант).** Нужен Python 3.10+ (`python --version`) и запущенный PostgreSQL. Сначала создайте базу и `.env` — см. раздел [PostgreSQL](#база-данных) ниже.
