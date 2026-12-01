@@ -281,13 +281,12 @@ def dashboard(request):
     active = lambda days: UserActivityDay.objects.filter(  # noqa: E731
         user__in=students, day__gt=today - timedelta(days=days)).values('user').distinct().count()
     activity = {
-        'students': students.exclude(email__endswith='@' + User.DEVICE_EMAIL_DOMAIN).count(),
-        'anonymous': students.filter(email__endswith='@' + User.DEVICE_EMAIL_DOMAIN).count(),
+        'students': students.count(),
         'active_today': active(1),
         'active_week': active(7),
         'top': [
             {'name': u.display_name or u.email.split('@')[0], 'points': u.points}
-            for u in students.exclude(email__endswith='@' + User.DEVICE_EMAIL_DOMAIN).order_by('-points')[:5]
+            for u in students.order_by('-points')[:5]
         ],
     }
 

@@ -3,6 +3,7 @@ from django.db import connection
 from django.core.management.base import CommandError
 from django.test import Client, TestCase, override_settings
 from rest_framework.test import APIClient
+from rest_framework.authtoken.models import Token
 
 from .models import (
     AuditLog,
@@ -46,7 +47,10 @@ class ApiTests(TestCase):
         call_command('load_content', verbosity=0)
 
     def setUp(self):
-        self.client = APIClient(HTTP_X_DEVICE_ID='test-device')
+        self.user = User.objects.create_user('student@b.kz', 'Qazaq-Til-2026')
+        token = Token.objects.create(user=self.user)
+        self.client = APIClient()
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
         self.module = Module.objects.get(level__code='B2', number=1)
         self.words = list(Word.objects.filter(lesson__module=self.module))
 
@@ -102,9 +106,8 @@ class ApiTests(TestCase):
         self.assertEqual((r['gained'], r['first']), (10, False))
         self.assertEqual(len(self.client.get('/api/cards/review/').json()), 20)
 
-        user = User.objects.get()
-        self.assertEqual(sum(PointTransaction.objects.values_list('amount', flat=True)), user.points)
-        self.assertTrue(user.is_device)
+        self.user.refresh_from_db()
+        self.assertEqual(sum(PointTransaction.objects.values_list('amount', flat=True)), self.user.points)
         self.assertEqual(UserActivityDay.objects.count(), 1)
 
     def test_quiz_only_rewards_improvement(self):
@@ -149,8 +152,26 @@ class ApiTests(TestCase):
         self.assertEqual(UserLessonProgress.objects.get().cards_completions, 1)
         self.assertEqual(self.client.get('/api/progress/').json()['completedCardTopics'], [self.module.id])
 
-    def test_device_id_required(self):
-        self.assertEqual(APIClient().get('/api/progress/').status_code, 400)
+    def test_login_required(self):
+        anon = APIClient()
+        for method, url in [
+            ('get', '/api/progress/'), ('post', '/api/progress/reset/'),
+            ('get', '/api/cards/review/'), ('post', '/api/cards/answer/'),
+            ('post', '/api/cards/complete/'), ('post', f'/api/modules/{self.module.id}/quiz/'),
+            ('post', '/api/topics/read/'), ('get', '/api/leaderboard/'),
+        ]:
+            r = getattr(anon, method)(url, HTTP_X_DEVICE_ID='old-device')
+            self.assertEqual(r.status_code, 401, f'{method} {url}')
+            self.assertEqual(r['WWW-Authenticate'], 'Token')
+
+        bad = APIClient(HTTP_AUTHORIZATION='Token wrong')
+        self.assertEqual(bad.get('/api/progress/').status_code, 401)
+
+        self.assertFalse(User.objects.filter(email__endswith='@device.tildes.local').exists())
+
+    def test_content_is_public(self):
+        self.assertEqual(APIClient().get('/api/levels/').status_code, 200)
+        self.assertEqual(APIClient().get(f'/api/modules/{self.module.id}/').status_code, 200)
 
 
 class AdminTests(TestCase):
@@ -213,7 +234,7 @@ class AuthApiTests(TestCase):
         r = self.client.get('/api/auth/me/')
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data['user']['name'], 'Ару')
-        # Остальной API видит вошедшего пользователя без X-Device-Id
+        # Остальной API видит вошедшего пользователя по токену
         self.assertEqual(self.client.get('/api/progress/').status_code, 200)
 
         self.assertEqual(self.client.post('/api/auth/logout/').status_code, 200)
@@ -228,13 +249,12 @@ class AuthApiTests(TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn('password', r.data)
 
-    def test_register_keeps_device_progress(self):
-        self.client.get('/api/progress/', HTTP_X_DEVICE_ID='dev-1')
-        device_user = User.objects.get(email='dev-1@' + User.DEVICE_EMAIL_DOMAIN)
-        r = self.client.post('/api/auth/register/', {'email': 'd@b.kz', 'password': 'Qazaq-Til-2026'}, format='json', HTTP_X_DEVICE_ID='dev-1')
+    def test_register_ignores_device_id(self):
+        r = self.client.post('/api/auth/register/', {'email': 'd@b.kz', 'password': 'Qazaq-Til-2026'},
+                             format='json', HTTP_X_DEVICE_ID='dev-1')
         self.assertEqual(r.status_code, 201)
-        self.assertEqual(r.data['user']['id'], device_user.id)
-        self.assertFalse(User.objects.filter(email='dev-1@' + User.DEVICE_EMAIL_DOMAIN).exists())
+        self.assertEqual(User.objects.count(), 1)
+        self.assertFalse(User.objects.filter(email__endswith='@device.tildes.local').exists())
 
     def test_staff_login_opens_admin(self):
         User.objects.create_superuser('boss@b.kz', 'Qazaq-Til-2026')
@@ -311,6 +331,7 @@ class PanelApiTests(TestCase):
         d = self.api.get('/api/panel/dashboard/').json()
         self.assertEqual(d['stats'], {'modules': 10, 'lessons': 40, 'words': 225, 'questions': 50})
         self.assertEqual(len(d['coverage']), 5)
+        self.assertNotIn('anonymous', d['activity'])
         r = self.api.get('/api/panel/levels/b2/modules/').json()
         self.assertEqual(len(r['modules']), 10)
         self.assertEqual(r['modules'][0]['lessons'][0]['letter'], 'А')

@@ -64,9 +64,6 @@ class User(AbstractBaseUser):
         EDITOR = 'editor', 'Редактор контента'
         ADMIN = 'admin', 'Администратор'
 
-    # Пока нет регистрации, устройство (X-Device-Id) получает такой технический email
-    DEVICE_EMAIL_DOMAIN = 'device.tildes.local'
-
     email = models.EmailField('Email', max_length=254, unique=True)
     display_name = models.CharField('Имя', max_length=80, blank=True)
     role = models.CharField('Роль', max_length=10, choices=Role.choices, default=Role.STUDENT)
@@ -90,15 +87,9 @@ class User(AbstractBaseUser):
         verbose_name_plural = 'Пользователи'
 
     def __str__(self):
-        if self.is_device:
-            return self.display_name or f'Устройство {self.email[:8]}'
         return self.display_name or self.email
 
-    @property
-    def is_device(self):
-        return self.email.endswith('@' + self.DEVICE_EMAIL_DOMAIN)
-
-    # --- доступ в админку ---
+    # ---доступ в админку ---
     @property
     def is_staff(self):
         return self.is_active and (self.is_superuser or self.role in (self.Role.EDITOR, self.Role.ADMIN))
