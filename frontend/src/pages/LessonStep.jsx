@@ -1,27 +1,58 @@
 import { useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
+import { api, errorText } from '../api/client.js'
 import Icon from '../components/Icon.jsx'
-import { Button } from '../components/ui.jsx'
-import { STEPS, stepLink } from '../store/path.js'
+import { Button, Spinner } from '../components/ui.jsx'
 import { POINTS, useProgress } from '../store/progress.jsx'
 import { CardSession } from './CardSession.jsx'
-import { Player, useLessonEntry } from './Lesson.jsx'
+import { LessonError, Player, useLessonFromRoute } from './Lesson.jsx'
 
-// Шаги урока: Слова → Грамматика → Карточки → Текст → Тест (звонок — отдельная страница).
+// Шаги урока (lesson_blocks): слова, карточки, грамматика, текст, тест — в порядке, заданном в конструкторе.
+// «Готово» в шаге → POST /api/lessons/{id}/steps/{block_id}/complete/ → назад на страницу урока с отметкой.
+// Звонок — отдельная страница (Call.jsx).
 
-function useNext(entry, stepId) {
+/** Завершить шаг: { finish, busy, error } */
+function useFinish(lesson, step) {
   const navigate = useNavigate()
-  const i = STEPS.findIndex((s) => s.id === stepId)
-  const next = STEPS[i + 1]
-  return () => navigate(next ? stepLink(entry.m.id, next.id) : `/lessons/${entry.m.id}`)
+  const { reloadProgress } = useProgress()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const finish = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const res = await api.completeStep(lesson.id, step.id)
+      reloadProgress() // серия дней — шаг засчитывает день занятий
+      navigate(`/lessons/${lesson.id}`, { state: { done: step.id, lessonCompleted: res.lesson_completed } })
+    } catch (e) {
+      setError(errorText(e))
+      setBusy(false)
+    }
+  }
+  return { finish, busy, error }
 }
 
-function Words({ entry }) {
-  const { m } = entry
-  const { markRead } = useProgress()
-  const next = useNext(entry, 'words')
+/** Низ шага: ошибка и кнопка «Готово» */
+function Foot({ done, label, children }) {
   return (
-    <Player entry={entry} stepId="words" title="Слова: знакомство">
+    <>
+      {done.error && <p className="error-text">{done.error}</p>}
+      <div className="player-foot">
+        {children}
+        {label && (
+          <Button size="l" iconRight="arrow" disabled={done.busy} onClick={done.finish}>
+            {done.busy ? 'Сохраняем…' : label}
+          </Button>
+        )}
+      </div>
+    </>
+  )
+}
+
+function Words({ lesson, step }) {
+  const done = useFinish(lesson, step)
+  return (
+    <Player lesson={lesson} stepId={step.id} title={step.title}>
       <div>
         <h1 className="t-h1">Новые слова</h1>
         <p className="muted">Прочитайте слова и перевод. Потом закрепим их на карточках.</p>
@@ -31,36 +62,23 @@ function Words({ entry }) {
           <span className="t-caption muted">Қазақша</span>
           <span className="t-caption muted">По-русски</span>
         </div>
-        {m.words.map((w) => (
+        {lesson.words.map((w) => (
           <div key={w.id} className="word-row">
             <b>{w.kz}</b>
             <span className="muted">{w.ru}</span>
           </div>
         ))}
       </div>
-      <div className="player-foot">
-        <Button
-          size="l"
-          iconRight="arrow"
-          onClick={() => {
-            markRead(m.id, 'words')
-            next()
-          }}
-        >
-          Я прочитал(а), дальше
-        </Button>
-      </div>
+      <Foot done={done} label="Я прочитал(а), готово" />
     </Player>
   )
 }
 
-function Grammar({ entry }) {
-  const { m } = entry
-  const g = m.grammar
-  const { markRead } = useProgress()
-  const next = useNext(entry, 'grammar')
+function Grammar({ lesson, step }) {
+  const g = lesson.grammar
+  const done = useFinish(lesson, step)
   return (
-    <Player entry={entry} stepId="grammar" title="Грамматика">
+    <Player lesson={lesson} stepId={step.id} title={step.title}>
       {g ? (
         <>
           <div>
@@ -97,8 +115,12 @@ function Grammar({ entry }) {
             <div className="col" style={{ gap: 10 }}>
               <h3 className="t-h3">Примеры</h3>
               {g.examples.map((e, i) => {
-                const kz = typeof e === 'string' ? e : e.kz || e.text
-                const ru = typeof e === 'string' ? '' : e.ru || e.translation
+                // API отдаёт пары [kz, ru]; строка и объект {kz, ru} — старые форматы
+                const [kz, ru] = Array.isArray(e)
+                  ? e
+                  : typeof e === 'string'
+                    ? [e, '']
+                    : [e.kz || e.text, e.ru || e.translation]
                 return (
                   <div key={i} className="example">
                     <b>{kz}</b>
@@ -112,80 +134,70 @@ function Grammar({ entry }) {
       ) : (
         <p className="muted">В этом уроке нет грамматики.</p>
       )}
-      <div className="player-foot">
-        <Button
-          size="l"
-          iconRight="arrow"
-          onClick={() => {
-            markRead(m.id, 'grammar')
-            next()
-          }}
-        >
-          Понятно, дальше
-        </Button>
-      </div>
+      <Foot done={done} label="Понятно, готово" />
     </Player>
   )
 }
 
-function Cards({ entry }) {
-  const next = useNext(entry, 'cards')
-  return <CardSession module={entry.m} entry={entry} onDone={next} />
+function Cards({ lesson, step }) {
+  const done = useFinish(lesson, step)
+  if (lesson.words.length === 0) {
+    return (
+      <Player lesson={lesson} stepId={step.id} title={step.title}>
+        <p className="muted">В этом уроке нет карточек.</p>
+        <Foot done={done} label="Дальше" />
+      </Player>
+    )
+  }
+  // Карточки: баллы и статистика слов — как раньше (cards/answer, cards/complete по модулю урока)
+  const module = { id: lesson.module.id, title: lesson.title, words: lesson.words }
+  return <CardSession module={module} lesson={lesson} stepId={step.id} onDone={done.finish} doneBusy={done.busy} doneError={done.error} />
 }
 
-function Text({ entry }) {
-  const { m } = entry
-  const { markRead } = useProgress()
-  const next = useNext(entry, 'text')
+function Text({ lesson, step }) {
+  const done = useFinish(lesson, step)
+  const hasQuiz = lesson.steps.some((s) => s.type === 'quiz') && lesson.questions.length > 0
   return (
-    <Player entry={entry} stepId="text" title="Текст">
+    <Player lesson={lesson} stepId={step.id} title={step.title}>
       <div className="ui-card reading">
         <span className="t-caption c-brand">Оқылым</span>
         <h1 className="t-h1" style={{ marginTop: 4 }}>
-          {m.text?.title || m.title}
+          {lesson.text?.title || lesson.title}
         </h1>
-        {(m.text?.paragraphs || []).map((p, i) => (
+        {(lesson.text?.paragraphs || []).map((p, i) => (
           <p key={i}>{p}</p>
         ))}
       </div>
-      <div className="info-note">
-        <Icon name="question" size={18} />
-        <span>После текста — тест из {m.questions.length} вопросов. Можно вернуться к тексту в любой момент.</span>
-      </div>
-      <div className="player-foot">
-        <Button
-          size="l"
-          iconRight="arrow"
-          onClick={() => {
-            markRead(m.id, 'text')
-            next()
-          }}
-        >
-          Прочитал(а), к тесту
-        </Button>
-      </div>
+      {hasQuiz && (
+        <div className="info-note">
+          <Icon name="question" size={18} />
+          <span>Потом — тест из {lesson.questions.length} вопросов по тексту. Можно вернуться к тексту в любой момент.</span>
+        </div>
+      )}
+      <Foot done={done} label="Прочитал(а), готово" />
     </Player>
   )
 }
 
 const LETTERS = 'ABCDEFGH'
 
-function Quiz({ entry }) {
-  const { m } = entry
+function Quiz({ lesson, step }) {
+  const m = lesson.module // тест проверяется по модулю урока (POST /api/modules/{id}/quiz/) — баллы как раньше
+  const { questions } = lesson
   const { quizBest, submitQuiz } = useProgress()
-  const next = useNext(entry, 'quiz')
+  const done = useFinish(lesson, step)
   const [answers, setAnswers] = useState({})
   const [result, setResult] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const all = m.questions.every((q) => answers[q.id] != null)
+  const all = questions.every((q) => answers[q.id] != null)
 
   const send = async () => {
     setBusy(true)
     setError('')
     try {
       // сервер ждёт список индексов в порядке вопросов
-      setResult(await submitQuiz(m.id, m.questions.map((q) => answers[q.id] ?? null)))
+      setResult(await submitQuiz(m.id, questions.map((q) => answers[q.id] ?? null)))
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch {
       setError('Не удалось проверить — нет связи с сервером')
@@ -197,12 +209,12 @@ function Quiz({ entry }) {
   const resFor = (q) => result?.results?.find((x) => String(x.question_id) === String(q.id))
 
   return (
-    <Player entry={entry} stepId="quiz" title="Тест" sub={`${Object.keys(answers).length} из ${m.questions.length} отвечено`}>
+    <Player lesson={lesson} stepId={step.id} title={step.title} sub={`${Object.keys(answers).length} из ${questions.length} отвечено`}>
       <div>
         <h1 className="t-h1">Проверим понимание</h1>
         <p className="muted">
-          По тексту «{m.text?.title || m.title}». +{POINTS.quizCorrect} баллов за каждый новый правильный ответ.
-          {quizBest[m.id] != null && ` Лучший результат: ${quizBest[m.id]}/${m.questions.length}.`}
+          По тексту «{lesson.text?.title || lesson.title}». +{POINTS.quizCorrect} баллов за каждый новый правильный ответ.
+          {quizBest[m.id] != null && ` Лучший результат: ${quizBest[m.id]}/${questions.length}.`}
         </p>
       </div>
       {result && (
@@ -216,7 +228,7 @@ function Quiz({ entry }) {
           </div>
         </div>
       )}
-      {m.questions.map((q, qi) => {
+      {questions.map((q, qi) => {
         const r = resFor(q)
         return (
           <div key={q.id} className="ui-card question">
@@ -247,6 +259,7 @@ function Quiz({ entry }) {
         )
       })}
       {error && <p className="error-text">{error}</p>}
+      {done.error && <p className="error-text">{done.error}</p>}
       <div className="player-foot">
         {result ? (
           <>
@@ -261,13 +274,18 @@ function Quiz({ entry }) {
             >
               Пройти ещё раз
             </Button>
-            <Button size="l" iconRight="arrow" onClick={next}>
-              К звонку
+            <Button size="l" iconRight="arrow" disabled={done.busy} onClick={done.finish}>
+              {done.busy ? 'Сохраняем…' : 'Готово'}
             </Button>
           </>
         ) : (
           <Button size="l" disabled={!all || busy} onClick={send}>
             {busy ? 'Проверяем…' : 'Проверить ответы'}
+          </Button>
+        )}
+        {questions.length === 0 && (
+          <Button size="l" iconRight="arrow" disabled={done.busy} onClick={done.finish}>
+            Вопросов нет — дальше
           </Button>
         )}
       </div>
@@ -278,12 +296,13 @@ function Quiz({ entry }) {
 const VIEWS = { words: Words, grammar: Grammar, cards: Cards, text: Text, quiz: Quiz }
 
 export default function LessonStep() {
-  const { step } = useParams()
-  const entry = useLessonEntry()
-  if (!entry || entry.locked) return <Navigate to="/home" replace />
-  const View = VIEWS[step]
-  if (!View) return <Navigate to={`/lessons/${entry.m.id}`} replace />
-  const s = entry.steps.find((x) => x.id === step)
-  if (s?.state === 'locked') return <Navigate to={`/lessons/${entry.m.id}`} replace />
-  return <View entry={entry} />
+  const { step: stepId } = useParams()
+  const { data: lesson, error, reload } = useLessonFromRoute()
+  if (error) return <LessonError error={error} onRetry={reload} />
+  if (!lesson) return <Spinner />
+  const step = lesson.steps.find((s) => String(s.id) === stepId)
+  const View = step && VIEWS[step.type]
+  // Нет такого шага или он ещё закрыт (предыдущий не пройден) — на страницу урока
+  if (!View || step.state === 'locked') return <Navigate to={`/lessons/${lesson.id}`} replace />
+  return <View key={step.id} lesson={lesson} step={step} />
 }

@@ -73,6 +73,9 @@ export function ProgressProvider({ children }) {
         api.updateProfile({ level }).catch(onError)
       },
 
+      // Имя и уровень уже сохранены через PATCH /api/me/ — только обновляем состояние
+      applyProfile: ({ name, level }) => setState((s) => ({ ...s, name, level: level || s.level })),
+
       setName: (name) => {
         setState((s) => ({ ...s, name }))
         return api.updateProfile({ name })

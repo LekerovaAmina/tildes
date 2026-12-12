@@ -1,0 +1,237 @@
+{
+ "summary": {
+  "model": "whisper-turbo-kk",
+  "hf_id": "shyngys879/kazakh-whisper-large-v3-turbo",
+  "device": "cuda",
+  "dtype": "float16",
+  "wer": 0.0963,
+  "cer": 0.0221,
+  "time_per_record_s": 0.518,
+  "time_median_s": 0.484,
+  "rtf": 0.124,
+  "load_s": 8.3,
+  "peak_vram_gb": 1.72
+ },
+ "records": [
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "01",
+   "duration_s": 2.26,
+   "time_s": 0.355,
+   "rtf": 0.157,
+   "wer": 0.333,
+   "reference": "Мен қазір студентпін.",
+   "hypothesis": "мен қазір студенттім"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "02",
+   "duration_s": 1.33,
+   "time_s": 0.434,
+   "rtf": 0.326,
+   "wer": 0.667,
+   "reference": "Бүгін күн жылы.",
+   "hypothesis": "бүгінгі жылы"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "03",
+   "duration_s": 2.08,
+   "time_s": 0.347,
+   "rtf": 0.167,
+   "wer": 0.0,
+   "reference": "Мен нан сатып алдым.",
+   "hypothesis": "мен нан сатып алдым"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "04",
+   "duration_s": 2.43,
+   "time_s": 0.459,
+   "rtf": 0.189,
+   "wer": 0.0,
+   "reference": "Ол әр күні жұмысқа барады.",
+   "hypothesis": "ол әр күні жұмысқа барады"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "05",
+   "duration_s": 3.14,
+   "time_s": 0.412,
+   "rtf": 0.131,
+   "wer": 0.25,
+   "reference": "Кездесу сағат нешеде болады.",
+   "hypothesis": "ездесу сағат нешеде болады"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "06",
+   "duration_s": 4.03,
+   "time_s": 0.49,
+   "rtf": 0.122,
+   "wer": 0.0,
+   "reference": "Менің отбасым өте үлкен және достық.",
+   "hypothesis": "менің отбасым өте үлкен және достық"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "07",
+   "duration_s": 2.82,
+   "time_s": 0.43,
+   "rtf": 0.153,
+   "wer": 0.0,
+   "reference": "Біз кеше кешкі асқа бірге жиналдық.",
+   "hypothesis": "біз кеше кешкі асқа бірге жиналдық"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "08",
+   "duration_s": 3.36,
+   "time_s": 0.426,
+   "rtf": 0.127,
+   "wer": 0.0,
+   "reference": "Қалада көп көлік және адам бар.",
+   "hypothesis": "қалада көп көлік және адам бар"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "09",
+   "duration_s": 2.93,
+   "time_s": 0.478,
+   "rtf": 0.163,
+   "wer": 0.0,
+   "reference": "Мен дүкеннен жаңа киім сатып алдым.",
+   "hypothesis": "мен дүкеннен жаңа киім сатып алдым"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "10",
+   "duration_s": 4.03,
+   "time_s": 0.535,
+   "rtf": 0.133,
+   "wer": 0.333,
+   "reference": "Автобус аялдамасы біздің үйге жақын орналасқан.",
+   "hypothesis": "ақтобус аялдамасы біздің үйге жақын орналастан"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "11",
+   "duration_s": 4.37,
+   "time_s": 0.539,
+   "rtf": 0.123,
+   "wer": 0.0,
+   "reference": "Сабақтар таңертең ерте басталады және бітеді.",
+   "hypothesis": "сабақтар таңертең ерте басталады және бітеді"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "12",
+   "duration_s": 4.13,
+   "time_s": 0.559,
+   "rtf": 0.135,
+   "wer": 0.0,
+   "reference": "Жұмыста мен құжаттармен өте көп айналысамын.",
+   "hypothesis": "жұмыста мен құжаттармен өте көп айналысамын"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "13",
+   "duration_s": 3.33,
+   "time_s": 0.465,
+   "rtf": 0.14,
+   "wer": 0.0,
+   "reference": "Далада қатты жел соғып тұрған жоқ.",
+   "hypothesis": "далада қатты жел соғып тұрған жоқ"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "14",
+   "duration_s": 4.38,
+   "time_s": 0.45,
+   "rtf": 0.103,
+   "wer": 0.0,
+   "reference": "Мен досыммен кездесуге нақты уақыт белгіледім.",
+   "hypothesis": "мен досыммен кездесуге нақты уақыт белгіледім"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "15",
+   "duration_s": 3.79,
+   "time_s": 0.491,
+   "rtf": 0.13,
+   "wer": 0.0,
+   "reference": "Бұл дәмді тағамды анам пісірген болатын.",
+   "hypothesis": "бұл дәмді тағамды анам пісірген болатын"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "16",
+   "duration_s": 7.1,
+   "time_s": 0.772,
+   "rtf": 0.109,
+   "wer": 0.25,
+   "reference": "Менің қарт әкем жұмысқа автобуспен барады және кешқұрым үйге қатты шаршап қайтады.",
+   "hypothesis": "менің қарда әкем жұмысқа отобуспен барады және кешқұрым үйге қатты шарша қайтады"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "17",
+   "duration_s": 6.14,
+   "time_s": 0.638,
+   "rtf": 0.104,
+   "wer": 0.0,
+   "reference": "Біз демалыста ауылға барып таза ауа жұтып өте жақсы демалып қайтамыз.",
+   "hypothesis": "біз демалыста ауылға барып таза ауа жұтып өте жақсы демалып қайтамыз"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "18",
+   "duration_s": 6.53,
+   "time_s": 0.611,
+   "rtf": 0.094,
+   "wer": 0.182,
+   "reference": "Сауда орталығында көп адам бар және бағалар өте қымбат болып тұр.",
+   "hypothesis": "сауда орталығында көп адам бар және бағалар өте қымбат болыпты"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "19",
+   "duration_s": 7.47,
+   "time_s": 0.709,
+   "rtf": 0.095,
+   "wer": 0.091,
+   "reference": "Мектепте оқушылар математика мен қазақ тілін жақсы үйреніп жүргенін мен байқадым.",
+   "hypothesis": "мектепте оқушылар математика мен қазақ тілін жақсы үйреніп жүргенін мен байғадым"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cuda",
+   "id": "20",
+   "duration_s": 7.84,
+   "time_s": 0.753,
+   "rtf": 0.096,
+   "wer": 0.091,
+   "reference": "Мен таңертең ерте тұрып жаттығу жасауды қатты ұнатамын себебі денсаулық маңызды.",
+   "hypothesis": "мен таңертең ерте тұрып жаттыбу жасауды қатты ұнатамын себебі денсаулық маңызды"
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+# torch ставится отдельно (в Dockerfile — CPU-сборка; для GPU — с https://download.pytorch.org/whl/cu124)
+fastapi>=0.115,<1
+uvicorn[standard]>=0.32,<1
+python-multipart>=0.0.12
+transformers>=4.46,<5
+accelerate>=1.0,<2
+soundfile>=0.12,<1
+numpy>=1.26,<3
+# VAD: где в записи речь (модель внутри пакета, ~2 МБ, CPU)
+silero-vad>=5.1,<7
+# очередь задач от ядра (app/worker.py) и отправка результата в ядро
+celery[redis]>=5.4,<6
+requests>=2.32,<3

@@ -1,7 +1,7 @@
 """API админ-панели сайта (/admin на фронтенде, макет Figma «Tildes — админ-панель»).
 
-Все запросы — только для сотрудников (роль admin или editor, users.is_staff) с заголовком
-Authorization: Token <key>. Изменения пишутся в audit_log так же, как в Django-админке.
+Все запросы — с заголовком Authorization: Token <key>. Права (learning/permissions.py):
+контент — IsTeacher (teacher и admin), пользователи и онлайн — IsAdmin. Изменения пишутся в audit_log так же, как в Django-админке.
 
 В интерфейсе у урока четыре блока: «Карточки слов» (cards), «Грамматика», «Текст», «Тест».
 В базе блок карточек — это две строки lesson_blocks (words и cards), их создаём и удаляем вместе.
@@ -12,20 +12,23 @@ import io
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, F, Max, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema
-from rest_framework import serializers, status
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse, extend_schema
+from rest_framework import status
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.decorators import api_view, authentication_classes, parser_classes, permission_classes
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
 from .admin import write_audit
+from .permissions import IsAdmin, IsTeacher
 from .management.commands.load_content import sync_ordered
+from . import panel_serializers as ps
+from .panel_serializers import errors
 from .models import (
     AuditLog,
     GrammarExample,
@@ -61,17 +64,10 @@ DB_TO_UI = {LessonBlock.Type.WORDS: 'cards', LessonBlock.Type.CARDS: 'cards', Le
 MIN_CARDS = 10
 
 
-class IsStaff(BasePermission):
-    message = 'Админ-панель доступна только администраторам и редакторам.'
-
-    def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated and request.user.is_staff)
-
-
-def panel(methods, parsers=None):
-    """api_view + вход по токену + доступ только сотрудникам."""
+def panel(methods, parsers=None, permission=IsTeacher):
+    """api_view + вход по токену + права: по умолчанию IsTeacher, для разделов админа — permission=IsAdmin."""
     def wrap(fn):
-        fn = permission_classes([IsStaff])(fn)
+        fn = permission_classes([permission])(fn)
         fn = authentication_classes([TokenAuthentication])(fn)
         if parsers:
             fn = parser_classes(parsers)(fn)
@@ -181,8 +177,22 @@ def readiness(lesson):
         {'key': 'quiz', 'ok': 'quiz' in blocks and bool(questions) and all(
             any(o.is_correct for o in q.options.all()) for q in questions),
          'label': f'Тест: вопросов {len(questions)}, у каждого отмечен ответ' if 'quiz' in blocks else 'Тест: блок не добавлен'},
+        call_readiness(lesson),
     ]
     return {'items': items, 'ok': all(i['ok'] for i in items)}
+
+
+def call_readiness(lesson):
+    """Пункт «Звонок»: у урока есть опубликованный сценарий с репликами (приложение speaking)."""
+    scenario = getattr(lesson, 'speaking_scenario', None)  # нет сценария — RelatedObjectDoesNotExist → None
+    steps = scenario.steps.count() if scenario else 0
+    if scenario is None:
+        label = 'Звонок: сценария нет'
+    elif scenario.status != PUBLISHED:
+        label = 'Звонок: сценарий в черновике'
+    else:
+        label = f'Звонок: {plural(steps, "реплика", "реплики", "реплик")} у персонажа'
+    return {'key': 'call', 'ok': bool(scenario and scenario.status == PUBLISHED and steps), 'label': label}
 
 
 def plural(n, one, few, many):
@@ -253,6 +263,13 @@ def word_data(w):
 #  Дашборд и поиск
 # =====================================================================
 
+@extend_schema(
+    tags=['panel'], summary='Дашборд',
+    description='activity (активность учеников) и recent (журнал действий) — только для администратора; '
+                'учителю эти поля не приходят.',
+    parameters=[OpenApiParameter('level', OpenApiTypes.STR, description='Код уровня для статистики, по умолчанию B2')],
+    responses={200: ps.PanelDashboardSerializer, **errors()},
+)
 @panel(['GET'])
 def dashboard(request):
     code = request.query_params.get('level', 'B2').upper()
@@ -275,6 +292,10 @@ def dashboard(request):
         {'id': l.id, 'title_kz': l.title_kz, 'where': where(l), 'status': l.status}
         for l in Lesson.objects.exclude(status=PUBLISHED).select_related('module__level').order_by('-updated_at')[:5]
     ]
+    data = {'level': code, 'stats': stats, 'coverage': coverage, 'drafts': drafts}
+    if not request.user.is_admin:
+        # Учитель не видит учеников и журнал действий
+        return Response(data)
 
     students = User.objects.filter(role=User.Role.STUDENT, is_active=True)
     today = timezone.localdate()
@@ -304,10 +325,14 @@ def dashboard(request):
             'role': a.actor.role if a.actor else '',
             'when': a.created_at,
         })
-    return Response({'level': code, 'stats': stats, 'coverage': coverage, 'drafts': drafts,
-                     'activity': activity, 'recent': recent})
+    return Response({**data, 'activity': activity, 'recent': recent})
 
 
+@extend_schema(
+    tags=['panel'], summary='Поиск уроков и слов',
+    parameters=[OpenApiParameter('q', OpenApiTypes.STR, description='Строка поиска; короче 2 символов — пустой ответ')],
+    responses={200: ps.PanelSearchSerializer, **errors()},
+)
 @panel(['GET'])
 def search(request):
     q = request.query_params.get('q', '').strip()
@@ -328,6 +353,10 @@ def search(request):
 #  Уровни и модули
 # =====================================================================
 
+@extend_schema(methods=['GET'], tags=['panel'], summary='Уровни',
+               responses={200: ps.PanelLevelSerializer(many=True), **errors()})
+@extend_schema(methods=['POST'], tags=['panel'], summary='Создать уровень', request=ps.PanelLevelCreateSerializer,
+               responses={201: ps.PanelLevelSerializer, **errors(400)})
 @panel(['GET', 'POST'])
 def levels(request):
     if request.method == 'POST':
@@ -344,6 +373,8 @@ def levels(request):
     return Response([level_data(lv, lv.n) for lv in Level.objects.annotate(n=Count('modules'))])
 
 
+@extend_schema(tags=['panel'], summary='Изменить уровень', request=ps.PanelLevelUpdateSerializer,
+               responses={200: ps.PanelLevelSerializer, **errors(404)})
 @panel(['PATCH'])
 def level_update(request, code):
     level = get_object_or_404(Level, code=code.upper())
@@ -359,6 +390,10 @@ def level_update(request, code):
     return Response(level_data(level))
 
 
+@extend_schema(methods=['GET'], tags=['panel'], summary='Модули уровня',
+               responses={200: ps.PanelLevelModulesSerializer, **errors(404)})
+@extend_schema(methods=['POST'], tags=['panel'], summary='Создать модуль', request=ps.PanelModuleCreateSerializer,
+               responses={201: ps.PanelModuleSerializer, **errors(400, 404)})
 @panel(['GET', 'POST'])
 def level_modules(request, code):
     level = get_object_or_404(Level, code=code.upper())
@@ -376,6 +411,8 @@ def level_modules(request, code):
     return Response({'level': level_data(level), 'modules': [module_data(m) for m in modules]})
 
 
+@extend_schema(tags=['panel'], summary='Порядок модулей', request=ps.PanelIdsSerializer,
+               responses={200: ps.OkSerializer, **errors(404)})
 @panel(['POST'])
 @transaction.atomic
 def modules_reorder(request, code):
@@ -388,6 +425,8 @@ def modules_reorder(request, code):
     return Response({'ok': True})
 
 
+@extend_schema(tags=['panel'], summary='Изменить модуль', request=ps.PanelModuleUpdateSerializer,
+               responses={200: ps.PanelModuleSerializer, **errors(400, 404)})
 @panel(['PATCH'])
 def module_update(request, pk):
     module = get_object_or_404(Module, pk=pk)
@@ -427,6 +466,8 @@ def renumber(module, moving=None, position=None):
             l.sort_order = i
 
 
+@extend_schema(tags=['panel'], summary='Создать урок (черновик)', request=ps.PanelLessonCreateSerializer,
+               responses={201: ps.PanelLessonDetailSerializer, **errors(400, 404)})
 @panel(['POST'])
 @transaction.atomic
 def lesson_create(request, module_id):
@@ -440,6 +481,12 @@ def lesson_create(request, module_id):
     return Response(lesson_detail(lesson), status=status.HTTP_201_CREATED)
 
 
+@extend_schema(methods=['GET'], tags=['panel'], summary='Урок',
+               responses={200: ps.PanelLessonDetailSerializer, **errors(404)})
+@extend_schema(methods=['PATCH'], tags=['panel'], summary='Изменить урок', request=ps.PanelLessonUpdateSerializer,
+               responses={200: ps.PanelLessonDetailSerializer, **errors(400, 404)})
+@extend_schema(methods=['DELETE'], tags=['panel'], summary='Удалить урок',
+               responses={200: ps.OkSerializer, **errors(404)})
 @panel(['GET', 'PATCH', 'DELETE'])
 @transaction.atomic
 def lesson(request, pk):
@@ -481,24 +528,6 @@ def lesson(request, pk):
     return Response(lesson_detail(lesson))
 
 
-# --- Схемы для документации OpenAPI (Swagger) ---
-
-class ReadinessItemSerializer(serializers.Serializer):
-    key = serializers.ChoiceField(choices=['title_ru', 'cards', 'grammar', 'text', 'quiz'])
-    ok = serializers.BooleanField()
-    label = serializers.CharField()
-
-
-class ReadinessSerializer(serializers.Serializer):
-    items = ReadinessItemSerializer(many=True)
-    ok = serializers.BooleanField(help_text='true — все пункты выполнены, урок можно публиковать')
-
-
-class PublishRefusedSerializer(serializers.Serializer):
-    detail = serializers.CharField()
-    readiness = ReadinessSerializer()
-
-
 @extend_schema(
     tags=['panel'],
     summary='Опубликовать урок',
@@ -506,8 +535,9 @@ class PublishRefusedSerializer(serializers.Serializer):
                 'выполнены — 400 со списком пунктов (ok — булевы значения).',
     request=None,
     responses={
-        200: OpenApiResponse(description='Урок опубликован — подробности урока, как в GET /api/panel/lessons/{id}/'),
-        400: OpenApiResponse(PublishRefusedSerializer, description='Урок не готов к публикации', examples=[
+        200: OpenApiResponse(ps.PanelLessonDetailSerializer,
+                             description='Урок опубликован — подробности урока, как в GET /api/panel/lessons/{id}/'),
+        400: OpenApiResponse(ps.PublishRefusedSerializer, description='Урок не готов к публикации', examples=[
             OpenApiExample('Не готов', value={
                 'detail': 'Урок не готов к публикации',
                 'readiness': {'ok': False, 'items': [
@@ -516,9 +546,9 @@ class PublishRefusedSerializer(serializers.Serializer):
                 ]},
             }),
         ]),
-        401: OpenApiResponse(description='Нет токена или токен недействителен'),
-        403: OpenApiResponse(description='Пользователь не admin / editor'),
-        404: OpenApiResponse(description='Урок не найден'),
+        401: ps.ERRORS[401],
+        403: ps.ERRORS[403],
+        404: OpenApiResponse(ps.DetailSerializer, description='Урок не найден'),
     },
 )
 @panel(['POST'])
@@ -550,6 +580,8 @@ def ensure_block(lesson, block):
         LessonBlock.objects.get_or_create(lesson=lesson, block_type=t, defaults={'sort_order': order})
 
 
+@extend_schema(tags=['panel'], summary='Добавить блок', request=ps.PanelBlockAddSerializer,
+               responses={201: ps.PanelLessonDetailSerializer, **errors(400, 404)})
 @panel(['POST'])
 @transaction.atomic
 def blocks_add(request, pk):
@@ -562,6 +594,8 @@ def blocks_add(request, pk):
     return Response(lesson_detail(lesson), status=status.HTTP_201_CREATED)
 
 
+@extend_schema(tags=['panel'], summary='Удалить блок',
+               responses={200: ps.PanelLessonDetailSerializer, **errors(400, 404)})
 @panel(['DELETE'])
 @transaction.atomic
 def blocks_delete(request, pk, block):
@@ -575,6 +609,8 @@ def blocks_delete(request, pk, block):
     return Response(lesson_detail(lesson))
 
 
+@extend_schema(tags=['panel'], summary='Порядок блоков', request=ps.PanelBlocksReorderSerializer,
+               responses={200: ps.PanelLessonDetailSerializer, **errors(404)})
 @panel(['POST'])
 @transaction.atomic
 def blocks_reorder(request, pk):
@@ -604,6 +640,10 @@ def apply_word(word, d):
         raise ValidationError({'kz' if not word.kz else 'ru': 'Обязательное поле'})
 
 
+@extend_schema(methods=['GET'], tags=['panel'], summary='Карточки урока',
+               responses={200: ps.PanelLessonWordsSerializer, **errors(404)})
+@extend_schema(methods=['POST'], tags=['panel'], summary='Добавить карточку', request=ps.PanelWordWriteSerializer,
+               responses={201: ps.PanelWordSerializer, **errors(400, 404)})
 @panel(['GET', 'POST'])
 @transaction.atomic
 def words(request, pk):
@@ -622,6 +662,11 @@ def words(request, pk):
     })
 
 
+@extend_schema(methods=['PATCH'], tags=['panel'], summary='Изменить карточку',
+               request=ps.PanelWordWriteSerializer(partial=True),
+               responses={200: ps.PanelWordSerializer, **errors(400, 404)})
+@extend_schema(methods=['DELETE'], tags=['panel'], summary='Удалить карточку',
+               responses={200: ps.OkSerializer, **errors(404)})
 @panel(['PATCH', 'DELETE'])
 def word(request, pk):
     word = get_object_or_404(Word.objects.select_related('lesson__module__level'), pk=pk)
@@ -635,6 +680,8 @@ def word(request, pk):
     return Response(word_data(word))
 
 
+@extend_schema(tags=['panel'], summary='Опубликовать или удалить карточки', request=ps.PanelWordsBulkSerializer,
+               responses={200: ps.PanelCountSerializer, **errors(400, 404)})
 @panel(['POST'])
 @transaction.atomic
 def words_bulk(request, pk):
@@ -654,6 +701,8 @@ def words_bulk(request, pk):
     return Response({'ok': True, 'count': n})
 
 
+@extend_schema(tags=['panel'], summary='Импорт карточек из CSV', request=ps.PanelWordsImportSerializer,
+               responses={201: ps.PanelCountSerializer, **errors(400, 404)})
 @panel(['POST'])
 @transaction.atomic
 def words_import(request, pk):
@@ -678,6 +727,8 @@ def words_import(request, pk):
     return Response({'ok': True, 'count': len(created)}, status=status.HTTP_201_CREATED)
 
 
+@extend_schema(tags=['panel'], summary='Загрузить картинку', request=ps.PanelMediaUploadSerializer,
+               responses={201: ps.PanelMediaSerializer, **errors(400)})
 @panel(['POST'], parsers=[MultiPartParser, FormParser])
 def media_upload(request):
     f = request.FILES.get('file')
@@ -709,6 +760,10 @@ def grammar_data(rule):
 
 
 
+@extend_schema(methods=['GET'], tags=['panel'], summary='Грамматика урока',
+               responses={200: ps.PanelLessonGrammarSerializer, **errors(404)})
+@extend_schema(methods=['PUT'], tags=['panel'], summary='Сохранить грамматику', request=ps.PanelGrammarWriteSerializer,
+               responses={200: ps.PanelLessonGrammarSerializer, **errors(400, 404)})
 @panel(['GET', 'PUT'])
 @transaction.atomic
 def grammar(request, pk):
@@ -738,6 +793,10 @@ def grammar(request, pk):
     return Response({'lesson': lesson_head(lesson), 'grammar': grammar_data(rule)})
 
 
+@extend_schema(methods=['GET'], tags=['panel'], summary='Текст и тест урока',
+               responses={200: ps.PanelTextQuizSerializer, **errors(404)})
+@extend_schema(methods=['PUT'], tags=['panel'], summary='Сохранить текст и тест', request=ps.PanelTextQuizWriteSerializer,
+               responses={200: ps.PanelTextQuizSerializer, **errors(400, 404)})
 @panel(['GET', 'PUT'])
 @transaction.atomic
 def text_quiz(request, pk):
@@ -792,5 +851,151 @@ def text_quiz(request, pk):
                 'correct': next((j for j, o in enumerate(q.options.all()) if o.is_correct), None),
             }
             for q in (quiz.questions.all() if quiz else [])
+        ],
+    })
+
+
+# =====================================================================
+#  Пользователи и онлайн — только администратор
+# =====================================================================
+
+ONLINE_MINUTES = 5
+USERS_LIMIT = 200  # упрощение к демо: без пагинации
+
+
+def online_since():
+    return timezone.now() - timedelta(minutes=ONLINE_MINUTES)
+
+
+def accounts():
+    """Аккаунты без анонимных пользователей устройств (X-Device-Id)."""
+    return User.objects.exclude(email__endswith='@' + User.DEVICE_EMAIL_DOMAIN).select_related('current_level')
+
+
+def user_name(u):
+    return u.display_name or u.email.split('@')[0]
+
+
+def user_row(u, since=None):
+    since = since or online_since()
+    return {
+        'id': u.id,
+        'name': user_name(u),
+        'email': u.email,
+        'role': u.role,
+        'level': u.current_level.code if u.current_level_id else None,
+        'points': u.points,
+        'region': u.region,
+        'region_label': u.get_region_display(),
+        'last_seen_at': u.last_seen_at,
+        'online': bool(u.last_seen_at and u.last_seen_at >= since),
+        'is_active': u.is_active,
+        'date_joined': u.date_joined,
+    }
+
+
+def user_detail(u):
+    days = UserActivityDay.objects.filter(user=u).aggregate(n=Count('id'), last=Max('day'))
+    history = AuditLog.objects.filter(entity_type=User._meta.db_table, entity_id=u.id).select_related('actor')[:5]
+    return {
+        **user_row(u),
+        'last_login': u.last_login,
+        'has_password': u.has_usable_password(),
+        'active_days': days['n'],
+        'last_active_day': days['last'],
+        'history': [
+            {'what': a.changes.get('repr') or a.get_action_display(),
+             'who': user_name(a.actor) if a.actor else 'система',
+             'when': a.created_at}
+            for a in history
+        ],
+    }
+
+
+@extend_schema(
+    tags=['panel'], summary='Пользователи', operation_id='panel_users_list',
+    description='Аккаунты (без анонимных пользователей устройств): сначала те, кто заходил недавно. '
+                'Упрощение к демо — без пагинации (не больше 200) и без фильтра по региону.',
+    parameters=[
+        OpenApiParameter('q', OpenApiTypes.STR, description='Поиск по имени или email'),
+        OpenApiParameter('role', OpenApiTypes.STR, enum=ps.ROLES, description='Фильтр по роли'),
+    ],
+    responses={200: ps.PanelUserListSerializer, **ps.admin_errors(400)},
+)
+@panel(['GET'], permission=IsAdmin)
+def users(request):
+    qs = accounts()
+    q = request.query_params.get('q', '').strip()
+    if q:
+        qs = qs.filter(Q(email__icontains=q) | Q(display_name__icontains=q))
+    role = request.query_params.get('role', '').strip()
+    if role:
+        if role not in User.Role.values:
+            raise ValidationError({'role': 'Неизвестная роль'})
+        qs = qs.filter(role=role)
+    since = online_since()
+    return Response({
+        'count': qs.count(),
+        'online': qs.filter(last_seen_at__gte=since).count(),
+        'results': [user_row(u, since) for u in
+                    qs.order_by(F('last_seen_at').desc(nulls_last=True), '-date_joined')[:USERS_LIMIT]],
+    })
+
+
+@extend_schema(tags=['panel'], summary='Карточка пользователя',
+               responses={200: ps.PanelUserDetailSerializer, **ps.admin_errors(404)})
+@panel(['GET'], permission=IsAdmin)
+def user_card(request, pk):
+    return Response(user_detail(get_object_or_404(accounts(), pk=pk)))
+
+
+@extend_schema(
+    tags=['panel'], summary='Сменить роль',
+    description='Записывается в audit_log. Свою роль сменить нельзя — чтобы админ не лишил себя доступа.',
+    request=ps.PanelRoleSerializer,
+    responses={200: ps.PanelUserDetailSerializer, **ps.admin_errors(400, 404)},
+)
+@panel(['PATCH'], permission=IsAdmin)
+def user_role(request, pk):
+    s = ps.PanelRoleSerializer(data=request.data)
+    s.is_valid(raise_exception=True)
+    new = s.validated_data['role']
+    with transaction.atomic():
+        user = get_object_or_404(accounts().select_for_update(of=('self',)), pk=pk)
+        if user.pk == request.user.pk:
+            raise ValidationError({'role': 'Свою роль сменить нельзя — попросите другого администратора.'})
+        old = user.role
+        if new != old:
+            user.role = new
+            user.save(update_fields=['role'])
+            labels = dict(User.Role.choices)
+            audit(request, AuditLog.Action.UPDATE, user, field='role', old=old, new=new,
+                  repr=f'{user_name(user)}: {labels[old].lower()} → {labels[new].lower()}', where='Пользователи')
+    return Response(user_detail(user))
+
+
+@extend_schema(
+    tags=['panel'], summary='Онлайн сейчас',
+    description=f'Кто был на сайте за последние {ONLINE_MINUTES} минут (users.last_seen_at обновляется '
+                'не чаще раза в минуту). Гости без аккаунта — только числом.',
+    responses={200: ps.PanelOnlineSerializer, **ps.admin_errors()},
+)
+@panel(['GET'], permission=IsAdmin)
+def online(request):
+    since = online_since()
+    users_now = list(accounts().filter(last_seen_at__gte=since, is_active=True).order_by('-last_seen_at'))
+    by_role = {r: 0 for r in User.Role.values}
+    for u in users_now:
+        by_role[u.role] += 1
+    return Response({
+        'minutes': ONLINE_MINUTES,
+        'count': len(users_now),
+        'anonymous': User.objects.filter(email__endswith='@' + User.DEVICE_EMAIL_DOMAIN,
+                                         last_seen_at__gte=since).count(),
+        'by_role': by_role,
+        'users': [
+            {'id': u.id, 'name': user_name(u), 'email': u.email, 'role': u.role,
+             'level': u.current_level.code if u.current_level_id else None, 'last_seen_at': u.last_seen_at}
+            for u in users_now
         ],
     })

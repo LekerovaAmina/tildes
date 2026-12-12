@@ -44,8 +44,8 @@ export function Badge({ tone = 'neutral', dot = true, children, className = '' }
   )
 }
 
-export const ROLE_TONE = { admin: 'red', teacher: 'blue', editor: 'blue', student: 'violet' }
-const ROLE_RU = { admin: 'админ', teacher: 'учитель', editor: 'учитель', student: 'ученик' }
+export const ROLE_TONE = { admin: 'red', teacher: 'blue', student: 'violet' }
+const ROLE_RU = { admin: 'админ', teacher: 'учитель', student: 'ученик' }
 export const roleName = (r) => ROLE_RU[r] || r
 export function RoleBadge({ role }) {
   return <Badge tone={ROLE_TONE[role] || 'neutral'}>{roleName(role)}</Badge>
@@ -109,8 +109,8 @@ export function LessonNode({ state, code, title, progress = 0, to, onClick }) {
   )
 }
 
-/** Шаг урока: done | current | locked */
-export function StepItem({ state, icon, title, meta, to }) {
+/** Шаг урока: done | current | locked. highlight — только что пройден (возврат из шага). */
+export function StepItem({ state, icon, title, meta, to, highlight }) {
   const body = (
     <>
       <span className="step-icon">
@@ -133,7 +133,7 @@ export function StepItem({ state, icon, title, meta, to }) {
       {state === 'locked' && <Icon name="lock" size={18} className="step-right is-locked" />}
     </>
   )
-  const cls = `step-item is-${state}`
+  const cls = `step-item is-${state}${highlight ? ' just-done' : ''}`
   if (to && state !== 'locked') return <Link to={to} className={cls}>{body}</Link>
   return <div className={cls}>{body}</div>
 }

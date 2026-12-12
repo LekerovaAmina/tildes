@@ -8,12 +8,12 @@ import { POINTS, useProgress } from '../store/progress.jsx'
 import { isHard, reinsert, shuffle } from '../store/srs.js'
 import { Player } from './Lesson.jsx'
 
-// Figma «Ученик · Карточки»: шаг «Карточки» урока и режим «Повторение».
+// Figma «Ученик · Карточки»: шаг «Карточки» урока (LessonStep.jsx) и режим «Повторение».
 // Логика сессии прежняя: основной проход → блок повторения «Учить ещё раз» → итог.
 
 const newSession = (deck) => ({ queue: deck, phase: 'main', againList: [], total: deck.length, learned: 0, again: 0, gained: 0 })
 
-export function CardSession({ module = null, entry = null, onDone }) {
+export function CardSession({ module = null, lesson = null, stepId = null, onDone, doneBusy = false, doneError = '' }) {
   const review = !module
   const navigate = useNavigate()
   const { getModule } = useContent()
@@ -81,7 +81,7 @@ export function CardSession({ module = null, entry = null, onDone }) {
 
   if (loadError || (session && session.total === 0)) {
     return (
-      <Player entry={entry} stepId="cards" title={title} sub=" ">
+      <Player lesson={lesson} stepId={stepId} title={title} sub=" ">
         <div className="ui-card result-card">
           <div style={{ fontSize: 48 }}>🃏</div>
           <h1 className="t-h1">{loadError ? 'Не удалось собрать колоду' : 'Пока нечего повторять'}</h1>
@@ -97,7 +97,7 @@ export function CardSession({ module = null, entry = null, onDone }) {
 
   if (phase === 'done') {
     return (
-      <Player entry={entry} stepId="cards" title={title} sub="Готово">
+      <Player lesson={lesson} stepId={stepId} title={title} sub="Готово">
         <div className="ui-card result-card">
           <div style={{ fontSize: 56 }}>🎉</div>
           <h1 className="t-display">Керемет!</h1>
@@ -128,10 +128,11 @@ export function CardSession({ module = null, entry = null, onDone }) {
               </div>
             </div>
           )}
+          {doneError && <p className="error-text">{doneError}</p>}
           <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
             {onDone ? (
-              <Button size="l" iconRight="arrow" onClick={onDone}>
-                Дальше: текст
+              <Button size="l" iconRight="arrow" disabled={doneBusy} onClick={onDone}>
+                {doneBusy ? 'Сохраняем…' : 'Готово'}
               </Button>
             ) : (
               <>
@@ -155,8 +156,8 @@ export function CardSession({ module = null, entry = null, onDone }) {
 
   return (
     <Player
-      entry={entry}
-      stepId="cards"
+      lesson={lesson}
+      stepId={stepId}
       title={title}
       sub={phase === 'main' ? `${doneMain + 1} из ${session.total}` : `Блок повторения · осталось ${session.queue.length}`}
       right={

@@ -1,14 +1,16 @@
 import { Link } from 'react-router-dom'
 import { panelApi } from '../../api/client.js'
 import Icon from '../../components/Icon.jsx'
-import { DemoNote } from '../../components/ui.jsx'
-import { OnlineList } from './People.jsx'
+import { useAuth } from '../../store/auth.jsx'
+import { OnlineNow } from './People.jsx'
 import { Badge, Loading, PageHead, formatWhen, useCrumbs, useLoad } from '../ui.jsx'
 
 // 1 · Дашборд
 export default function Dashboard() {
   useCrumbs([{ label: 'Админ-панель', to: '/admin' }, { label: 'Дашборд' }])
   const { data, error, reload } = useLoad(() => panelApi.dashboard('B2'), [])
+  // Активность учеников, онлайн и журнал действий — только для администратора (API их учителю не отдаёт)
+  const isAdmin = useAuth().user?.role === 'admin'
 
   return (
     <>
@@ -58,7 +60,7 @@ export default function Dashboard() {
 
             <section className="p-card">
               <h2>Черновики</h2>
-              <p className="p-muted">Неопубликованные уроки — их видят только админы и редакторы</p>
+              <p className="p-muted">Неопубликованные уроки — их видят только админы и учителя</p>
               <div className="p-drafts">
                 {data.drafts.length === 0 && <p className="p-muted p-drafts-empty">Черновиков нет — всё опубликовано</p>}
                 {data.drafts.map((d) => (
@@ -80,83 +82,88 @@ export default function Dashboard() {
             </section>
           </div>
 
-          <section className="p-card">
-            <h2>Активность учеников</h2>
-            <div className="p-activity">
-              <Stat label="Учеников с аккаунтом" value={data.activity.students} sub={`ещё ${data.activity.anonymous} без входа`} flat />
-              <Stat label="Занимались сегодня" value={data.activity.active_today} flat />
-              <Stat label="За 7 дней" value={data.activity.active_week} flat />
-              <div className="p-top-students">
-                <span className="p-label">Лучшие по баллам</span>
-                {data.activity.top.length === 0 && <p className="p-muted">Пока никто не зарегистрировался</p>}
-                {data.activity.top.map((s, i) => (
-                  <div key={i} className="p-top-row">
-                    <span className="p-avatar sm">{s.name[0]?.toUpperCase()}</span>
-                    <span>{s.name}</span>
-                    <b>{s.points}</b>
-                  </div>
-                ))}
+          {isAdmin && data.activity && (
+            <section className="p-card">
+              <h2>Активность учеников</h2>
+              <div className="p-activity">
+                <Stat label="Учеников с аккаунтом" value={data.activity.students} sub={`ещё ${data.activity.anonymous} без входа`} flat />
+                <Stat label="Занимались сегодня" value={data.activity.active_today} flat />
+                <Stat label="За 7 дней" value={data.activity.active_week} flat />
+                <div className="p-top-students">
+                  <span className="p-label">Лучшие по баллам</span>
+                  {data.activity.top.length === 0 && <p className="p-muted">Пока никто не зарегистрировался</p>}
+                  {data.activity.top.map((s, i) => (
+                    <div key={i} className="p-top-row">
+                      <span className="p-avatar sm">{s.name[0]?.toUpperCase()}</span>
+                      <span>{s.name}</span>
+                      <b>{s.points}</b>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          </section>
+            </section>
+          )}
 
-          <section className="p-card">
-            <div className="p-card-head">
-              <div>
-                <h2>Онлайн сейчас</h2>
-                <p className="p-muted">Кто на сайте за последние 5 минут</p>
+          {isAdmin && (
+            <section className="p-card">
+              <div className="p-card-head">
+                <div>
+                  <h2>Онлайн сейчас</h2>
+                  <p className="p-muted">Кто на сайте за последние 5 минут</p>
+                </div>
+                <Link to="/admin/online" className="p-btn">
+                  Все
+                </Link>
               </div>
-              <Link to="/admin/online" className="p-btn">
-                Все
-              </Link>
-            </div>
-            <DemoNote task="задача 11">Демо-данные — last_seen пока не хранится.</DemoNote>
-            <OnlineList compact />
-          </section>
+              <OnlineNow />
+            </section>
+          )}
 
-          <section className="p-card">
-            <div className="p-card-head">
-              <div>
-                <h2>Последние изменения</h2>
-                <p className="p-muted">Из журнала audit_log: правки в панели и в Django-админке</p>
+          {isAdmin && data.recent && (
+            <section className="p-card">
+              <div className="p-card-head">
+                <div>
+                  <h2>Последние изменения</h2>
+                  <p className="p-muted">Из журнала audit_log: правки в панели и в Django-админке</p>
+                </div>
+                <a href="/django-admin/learning/auditlog/" className="p-btn">
+                  Вся история
+                </a>
               </div>
-              <a href="/django-admin/learning/auditlog/" className="p-btn">
-                Вся история
-              </a>
-            </div>
-            {data.recent.length === 0 ? (
-              <p className="p-muted p-empty-line">Изменений пока не было</p>
-            ) : (
-              <div className="p-table-wrap">
-                <table className="p-table">
-                  <thead>
-                    <tr>
-                      <th>Что изменено</th>
-                      <th>Где</th>
-                      <th>Действие</th>
-                      <th>Кто</th>
-                      <th>Когда</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.recent.map((r) => (
-                      <tr key={r.id}>
-                        <td>{r.what}</td>
-                        <td className="p-muted">{r.where || '—'}</td>
-                        <td>
-                          <Badge tone={{ publish: 'green', delete: 'red', create: 'violet', update: 'gray' }[r.action]}>
-                            {r.action_label}
-                          </Badge>
-                        </td>
-                        <td>{r.who}</td>
-                        <td className="p-muted">{formatWhen(r.when)}</td>
+              {data.recent.length === 0 ? (
+                <p className="p-muted p-empty-line">Изменений пока не было</p>
+              ) : (
+                <div className="p-table-wrap">
+                  <table className="p-table">
+                    <thead>
+                      <tr>
+                        <th>Что изменено</th>
+                        <th>Где</th>
+                        <th>Действие</th>
+                        <th>Кто</th>
+                        <th>Когда</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+                    </thead>
+                    <tbody>
+                      {data.recent.map((r) => (
+                        <tr key={r.id}>
+                          <td>{r.what}</td>
+                          <td className="p-muted">{r.where || '—'}</td>
+                          <td>
+                            <Badge tone={{ publish: 'green', delete: 'red', create: 'violet', update: 'gray' }[r.action]}>
+                              {r.action_label}
+                            </Badge>
+                          </td>
+                          <td>{r.who}</td>
+                          <td className="p-muted">{formatWhen(r.when)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
         </>
       )}
     </>

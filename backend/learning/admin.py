@@ -5,6 +5,7 @@ from django.forms.models import model_to_dict
 from django.utils import timezone
 
 from .models import (
+    AiAnswer,
     AuditLog,
     GrammarExample,
     GrammarRule,
@@ -275,3 +276,15 @@ class PointTransactionAdmin(ReadOnlyAdmin):
     list_display = ['created_at', 'user', 'amount', 'reason', 'source_type', 'source_id']
     list_filter = ['reason']
     search_fields = ['user__email', 'user__display_name']
+
+
+@admin.register(AiAnswer)
+class AiAnswerAdmin(admin.ModelAdmin):
+    """Ответы, отправленные на проверку ИИ-сервису (learning/ai.py) — только просмотр."""
+    list_display = ['created_at', 'user', 'kind', 'status', 'score', 'transcript']
+    list_filter = ['kind', 'status']
+    search_fields = ['expected_text', 'transcript', 'user__email']
+    readonly_fields = [f.name for f in AiAnswer._meta.fields]
+
+    def has_add_permission(self, request):
+        return False

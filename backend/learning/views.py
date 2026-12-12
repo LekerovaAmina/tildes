@@ -1,7 +1,9 @@
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import NotFound, ValidationError
@@ -14,6 +16,7 @@ from .models import (
     CardSession,
     Level,
     Module,
+    Region,
     PointTransaction,
     QuizAttempt,
     QuizAttemptAnswer,
@@ -22,12 +25,24 @@ from .models import (
     UserWordProgress,
     Word,
 )
+from .auth import DetailSerializer, OkSerializer
 from .serializers import (
+    CardAnswerResponseSerializer,
     CardAnswerSerializer,
+    CardCompleteResponseSerializer,
     CardCompleteSerializer,
+    LeaderboardRowSerializer,
+    LeaderboardSerializer,
+    LevelContentSerializer,
+    LevelSerializer,
+    ModuleDetailSerializer,
+    ModuleShortSerializer,
     ProfileUpdateSerializer,
+    ProgressSerializer,
+    QuizSubmitResponseSerializer,
     QuizSubmitSerializer,
     ReadSerializer,
+    ReviewCardSerializer,
     level_data,
     module_detail as module_detail_data,
     module_quiz,
@@ -37,6 +52,21 @@ from .serializers import (
 )
 
 READ_FIELDS = {'words': 'words_read', 'grammar': 'grammar_read', 'text': 'text_read'}
+
+# ---------- Документация OpenAPI ----------
+
+DEVICE_ID = OpenApiParameter(
+    'X-Device-Id', OpenApiTypes.STR, OpenApiParameter.HEADER, required=False,
+    description='Идентификатор устройства анонимного пользователя. Нужен, если нет заголовка '
+                'Authorization: Token <token>.',
+)
+BAD_REQUEST = OpenApiResponse(
+    OpenApiTypes.OBJECT,
+    description='Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail": "Нужен заголовок X-Device-Id"}',
+)
+BAD_TOKEN = OpenApiResponse(DetailSerializer, description='Передан недействительный токен')
+NOT_FOUND = OpenApiResponse(DetailSerializer, description='Не найдено')
+USER_ERRORS = {400: BAD_REQUEST, 401: BAD_TOKEN}
 
 
 def token_user(request):
@@ -88,17 +118,20 @@ def lesson_progress(user, lesson):
 
 # ---------- Контент ----------
 
+@extend_schema(summary='Уровни', responses={200: LevelSerializer(many=True)})
 @api_view(['GET'])
 def levels(request):
     return Response([level_data(lv) for lv in Level.objects.all()])
 
 
+@extend_schema(summary='Темы уровня', responses={200: ModuleShortSerializer(many=True), 404: NOT_FOUND})
 @api_view(['GET'])
 def level_modules(request, code):
     level = get_object_or_404(Level, code=code.upper())
     return Response([module_short(m) for m in modules_with_content(level.modules.all())])
 
 
+@extend_schema(summary='Весь контент уровня', responses={200: LevelContentSerializer, 404: NOT_FOUND})
 @api_view(['GET'])
 def level_content(request, code):
     """Весь контент уровня одним запросом — фронтенд грузит его при старте."""
@@ -107,6 +140,7 @@ def level_content(request, code):
     return Response({'level': level_data(level), 'modules': [module_detail_data(m) for m in modules]})
 
 
+@extend_schema(summary='Тема целиком', responses={200: ModuleDetailSerializer, 404: NOT_FOUND})
 @api_view(['GET'])
 def module_detail(request, pk):
     return Response(module_detail_data(get_module(pk)))
@@ -129,6 +163,14 @@ def open_session(user):
     return CardSession.objects.create(user=user)
 
 
+@extend_schema(
+    summary='Колода «Повторение»',
+    parameters=[
+        DEVICE_ID,
+        OpenApiParameter('size', OpenApiTypes.INT, description='Размер колоды, 1–100 (по умолчанию REVIEW_SIZE)'),
+    ],
+    responses={200: ReviewCardSerializer(many=True), **USER_ERRORS},
+)
 @api_view(['GET'])
 def cards_review(request):
     """Колода «Повторение»: слова из пройденных тем, трудные — чаще."""
@@ -150,6 +192,12 @@ def cards_review(request):
     ])
 
 
+@extend_schema(
+    summary='Ответ по карточке',
+    parameters=[DEVICE_ID],
+    request=CardAnswerSerializer,
+    responses={200: CardAnswerResponseSerializer, 404: NOT_FOUND, **USER_ERRORS},
+)
 @api_view(['POST'])
 @transaction.atomic
 def cards_answer(request):
@@ -180,6 +228,13 @@ def cards_answer(request):
     return Response({'gained': gained, 'points': user.points, 'learned': wp.learned_count, 'again': wp.again_count})
 
 
+@extend_schema(
+    summary='Колода пройдена',
+    description='module_id — тема (баллы за первое/повторное прохождение); null или без поля — «Повторение».',
+    parameters=[DEVICE_ID],
+    request=CardCompleteSerializer,
+    responses={200: CardCompleteResponseSerializer, 404: NOT_FOUND, **USER_ERRORS},
+)
 @api_view(['POST'])
 @transaction.atomic
 def cards_complete(request):
@@ -215,6 +270,14 @@ def cards_complete(request):
 
 # ---------- Темы ----------
 
+@extend_schema(
+    summary='Отправить тест темы',
+    description='answers — индексы выбранных вариантов по порядку вопросов (null — без ответа). '
+                'Баллы начисляются только за улучшение лучшего результата.',
+    parameters=[DEVICE_ID],
+    request=QuizSubmitSerializer,
+    responses={200: QuizSubmitResponseSerializer, 404: NOT_FOUND, **USER_ERRORS},
+)
 @api_view(['POST'])
 @transaction.atomic
 def quiz_submit(request, pk):
@@ -253,6 +316,12 @@ def quiz_submit(request, pk):
     })
 
 
+@extend_schema(
+    summary='Раздел темы прочитан',
+    parameters=[DEVICE_ID],
+    request=ReadSerializer,
+    responses={200: OkSerializer, 404: NOT_FOUND, **USER_ERRORS},
+)
 @api_view(['POST'])
 @transaction.atomic
 def topic_read(request):
@@ -275,6 +344,14 @@ def completed_modules(user):
     )
 
 
+@extend_schema(
+    methods=['GET'], summary='Прогресс пользователя', parameters=[DEVICE_ID],
+    responses={200: ProgressSerializer, **USER_ERRORS},
+)
+@extend_schema(
+    methods=['PATCH'], summary='Изменить имя или уровень', parameters=[DEVICE_ID],
+    request=ProfileUpdateSerializer, responses={200: ProgressSerializer, 404: NOT_FOUND, **USER_ERRORS},
+)
 @api_view(['GET', 'PATCH'])
 def progress(request):
     """Формат повторяет состояние фронтенда (src/store/progress.jsx)."""
@@ -318,12 +395,16 @@ def progress(request):
     })
 
 
+@extend_schema(
+    summary='Сбросить прогресс', parameters=[DEVICE_ID], request=None,
+    responses={200: OkSerializer, **USER_ERRORS},
+)
 @api_view(['POST'])
 @transaction.atomic
 def progress_reset(request):
     user = get_user(request)
     for related in (
-        user.word_progress, user.lesson_progress, user.card_sessions,
+        user.word_progress, user.lesson_progress, user.step_progress, user.card_sessions,
         user.quiz_attempts, user.point_transactions, user.activity_days,
     ):
         related.all().delete()
@@ -332,13 +413,64 @@ def progress_reset(request):
     return Response({'ok': True})
 
 
+LEADERBOARD_LIMIT = 100
+
+
+def leaderboard_viewer(request):
+    """Кто смотрит рейтинг: по токену или по X-Device-Id (не создаём пользователя устройства)."""
+    user = token_user(request)
+    if user is not None:
+        return user
+    device_id = request.headers.get('X-Device-Id', '').strip()[:64]
+    return User.objects.filter(email=services.device_email(device_id)).first() if device_id else None
+
+
+@extend_schema(
+    summary='Рейтинг',
+    description='Ученики по баллам (при равенстве — кто раньше зарегистрировался). '
+                '`me` — место текущего пользователя в этом же рейтинге, даже если он не попал в `top`; '
+                'null — пользователь не участвует (учитель, админ, другой регион или неизвестен).',
+    parameters=[
+        DEVICE_ID,
+        OpenApiParameter('region', OpenApiTypes.STR, enum=Region.values, description='Только ученики этого региона'),
+        OpenApiParameter('limit', OpenApiTypes.INT, description=f'Сколько строк в top, 1–{LEADERBOARD_LIMIT}, '
+                                                                 f'по умолчанию {LEADERBOARD_LIMIT}'),
+    ],
+    responses={200: LeaderboardSerializer, **USER_ERRORS},
+)
 @api_view(['GET'])
 def leaderboard(request):
-    me = token_user(request)
-    device_id = request.headers.get('X-Device-Id', '').strip()[:64]
-    my_email = me.email if me else (services.device_email(device_id) if device_id else None)
-    top = User.objects.filter(is_active=True, role=User.Role.STUDENT).order_by('-points', 'date_joined')[:50]
-    return Response([
-        {'place': i + 1, 'name': u.display_name or 'Аноним', 'points': u.points, 'me': u.email == my_email}
-        for i, u in enumerate(top)
-    ])
+    region = request.query_params.get('region', '').strip()
+    if region and region not in Region.values:
+        raise ValidationError({'region': 'Неизвестный регион'})
+    try:
+        limit = int(request.query_params.get('limit') or LEADERBOARD_LIMIT)
+    except ValueError:
+        raise ValidationError({'limit': 'Нужно число'})
+    limit = max(1, min(limit, LEADERBOARD_LIMIT))
+
+    pool = User.objects.filter(is_active=True, role=User.Role.STUDENT)
+    if region:
+        pool = pool.filter(region=region)
+    viewer = leaderboard_viewer(request)
+    top = pool.order_by('-points', 'date_joined', 'id')[:limit]
+
+    me = None
+    if viewer is not None and pool.filter(pk=viewer.pk).exists():
+        ahead = pool.filter(
+            Q(points__gt=viewer.points)
+            | Q(points=viewer.points, date_joined__lt=viewer.date_joined)
+            | Q(points=viewer.points, date_joined=viewer.date_joined, id__lt=viewer.id)
+        ).count()
+        me = {'place': ahead + 1, 'points': viewer.points, 'name': viewer.display_name or 'Аноним'}
+
+    return Response({
+        'region': region or None,
+        'total': pool.count(),
+        'top': [
+            {'place': i + 1, 'name': u.display_name or 'Аноним', 'points': u.points,
+             'region': u.region, 'region_label': u.get_region_display(), 'me': viewer is not None and u.pk == viewer.pk}
+            for i, u in enumerate(top)
+        ],
+        'me': me,
+    })

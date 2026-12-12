@@ -1,0 +1,237 @@
+{
+ "summary": {
+  "model": "whisper-turbo-kk",
+  "hf_id": "shyngys879/kazakh-whisper-large-v3-turbo",
+  "device": "cpu",
+  "dtype": "float32",
+  "wer": 0.0963,
+  "cer": 0.0221,
+  "time_per_record_s": 10.403,
+  "time_median_s": 10.035,
+  "rtf": 2.492,
+  "load_s": 8.9,
+  "peak_vram_gb": null
+ },
+ "records": [
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "01",
+   "duration_s": 2.26,
+   "time_s": 7.542,
+   "rtf": 3.337,
+   "wer": 0.333,
+   "reference": "Мен қазір студентпін.",
+   "hypothesis": "мен қазір студенттім"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "02",
+   "duration_s": 1.33,
+   "time_s": 8.471,
+   "rtf": 6.369,
+   "wer": 0.667,
+   "reference": "Бүгін күн жылы.",
+   "hypothesis": "бүгінгі жылы"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "03",
+   "duration_s": 2.08,
+   "time_s": 7.498,
+   "rtf": 3.605,
+   "wer": 0.0,
+   "reference": "Мен нан сатып алдым.",
+   "hypothesis": "мен нан сатып алдым"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "04",
+   "duration_s": 2.43,
+   "time_s": 9.106,
+   "rtf": 3.748,
+   "wer": 0.0,
+   "reference": "Ол әр күні жұмысқа барады.",
+   "hypothesis": "ол әр күні жұмысқа барады"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "05",
+   "duration_s": 3.14,
+   "time_s": 18.437,
+   "rtf": 5.872,
+   "wer": 0.25,
+   "reference": "Кездесу сағат нешеде болады.",
+   "hypothesis": "ездесу сағат нешеде болады"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "06",
+   "duration_s": 4.03,
+   "time_s": 10.056,
+   "rtf": 2.495,
+   "wer": 0.0,
+   "reference": "Менің отбасым өте үлкен және достық.",
+   "hypothesis": "менің отбасым өте үлкен және достық"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "07",
+   "duration_s": 2.82,
+   "time_s": 9.476,
+   "rtf": 3.36,
+   "wer": 0.0,
+   "reference": "Біз кеше кешкі асқа бірге жиналдық.",
+   "hypothesis": "біз кеше кешкі асқа бірге жиналдық"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "08",
+   "duration_s": 3.36,
+   "time_s": 9.363,
+   "rtf": 2.787,
+   "wer": 0.0,
+   "reference": "Қалада көп көлік және адам бар.",
+   "hypothesis": "қалада көп көлік және адам бар"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "09",
+   "duration_s": 2.93,
+   "time_s": 9.873,
+   "rtf": 3.37,
+   "wer": 0.0,
+   "reference": "Мен дүкеннен жаңа киім сатып алдым.",
+   "hypothesis": "мен дүкеннен жаңа киім сатып алдым"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "10",
+   "duration_s": 4.03,
+   "time_s": 10.758,
+   "rtf": 2.67,
+   "wer": 0.333,
+   "reference": "Автобус аялдамасы біздің үйге жақын орналасқан.",
+   "hypothesis": "ақтобус аялдамасы біздің үйге жақын орналастан"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "11",
+   "duration_s": 4.37,
+   "time_s": 10.229,
+   "rtf": 2.341,
+   "wer": 0.0,
+   "reference": "Сабақтар таңертең ерте басталады және бітеді.",
+   "hypothesis": "сабақтар таңертең ерте басталады және бітеді"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "12",
+   "duration_s": 4.13,
+   "time_s": 10.249,
+   "rtf": 2.482,
+   "wer": 0.0,
+   "reference": "Жұмыста мен құжаттармен өте көп айналысамын.",
+   "hypothesis": "жұмыста мен құжаттармен өте көп айналысамын"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "13",
+   "duration_s": 3.33,
+   "time_s": 9.855,
+   "rtf": 2.96,
+   "wer": 0.0,
+   "reference": "Далада қатты жел соғып тұрған жоқ.",
+   "hypothesis": "далада қатты жел соғып тұрған жоқ"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "14",
+   "duration_s": 4.38,
+   "time_s": 9.954,
+   "rtf": 2.273,
+   "wer": 0.0,
+   "reference": "Мен досыммен кездесуге нақты уақыт белгіледім.",
+   "hypothesis": "мен досыммен кездесуге нақты уақыт белгіледім"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "15",
+   "duration_s": 3.79,
+   "time_s": 10.015,
+   "rtf": 2.643,
+   "wer": 0.0,
+   "reference": "Бұл дәмді тағамды анам пісірген болатын.",
+   "hypothesis": "бұл дәмді тағамды анам пісірген болатын"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "16",
+   "duration_s": 7.1,
+   "time_s": 12.112,
+   "rtf": 1.706,
+   "wer": 0.25,
+   "reference": "Менің қарт әкем жұмысқа автобуспен барады және кешқұрым үйге қатты шаршап қайтады.",
+   "hypothesis": "менің қарда әкем жұмысқа отобуспен барады және кешқұрым үйге қатты шарша қайтады"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "17",
+   "duration_s": 6.14,
+   "time_s": 11.156,
+   "rtf": 1.817,
+   "wer": 0.0,
+   "reference": "Біз демалыста ауылға барып таза ауа жұтып өте жақсы демалып қайтамыз.",
+   "hypothesis": "біз демалыста ауылға барып таза ауа жұтып өте жақсы демалып қайтамыз"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "18",
+   "duration_s": 6.53,
+   "time_s": 10.776,
+   "rtf": 1.65,
+   "wer": 0.182,
+   "reference": "Сауда орталығында көп адам бар және бағалар өте қымбат болып тұр.",
+   "hypothesis": "сауда орталығында көп адам бар және бағалар өте қымбат болыпты"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "19",
+   "duration_s": 7.47,
+   "time_s": 11.445,
+   "rtf": 1.532,
+   "wer": 0.091,
+   "reference": "Мектепте оқушылар математика мен қазақ тілін жақсы үйреніп жүргенін мен байқадым.",
+   "hypothesis": "мектепте оқушылар математика мен қазақ тілін жақсы үйреніп жүргенін мен байғадым"
+  },
+  {
+   "model": "whisper-turbo-kk",
+   "device": "cpu",
+   "id": "20",
+   "duration_s": 7.84,
+   "time_s": 11.696,
+   "rtf": 1.492,
+   "wer": 0.091,
+   "reference": "Мен таңертең ерте тұрып жаттығу жасауды қатты ұнатамын себебі денсаулық маңызды.",
+   "hypothesis": "мен таңертең ерте тұрып жаттыбу жасауды қатты ұнатамын себебі денсаулық маңызды"
+  }
+ ]
+}

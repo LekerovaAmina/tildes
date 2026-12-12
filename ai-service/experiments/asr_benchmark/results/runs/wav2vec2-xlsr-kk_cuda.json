@@ -1,0 +1,237 @@
+{
+ "summary": {
+  "model": "wav2vec2-xlsr-kk",
+  "hf_id": "aismlv/wav2vec2-large-xlsr-kazakh",
+  "device": "cuda",
+  "dtype": "float16",
+  "wer": 0.2815,
+  "cer": 0.0512,
+  "time_per_record_s": 0.032,
+  "time_median_s": 0.033,
+  "rtf": 0.008,
+  "load_s": 2.2,
+  "peak_vram_gb": 0.69
+ },
+ "records": [
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "01",
+   "duration_s": 2.26,
+   "time_s": 0.024,
+   "rtf": 0.011,
+   "wer": 0.333,
+   "reference": "Мен қазір студентпін.",
+   "hypothesis": "мен қазір студенттім"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "02",
+   "duration_s": 1.33,
+   "time_s": 0.034,
+   "rtf": 0.026,
+   "wer": 0.667,
+   "reference": "Бүгін күн жылы.",
+   "hypothesis": "бүгін бүлжылы"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "03",
+   "duration_s": 2.08,
+   "time_s": 0.032,
+   "rtf": 0.016,
+   "wer": 0.0,
+   "reference": "Мен нан сатып алдым.",
+   "hypothesis": "мен нан сатып алдым"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "04",
+   "duration_s": 2.43,
+   "time_s": 0.034,
+   "rtf": 0.014,
+   "wer": 0.0,
+   "reference": "Ол әр күні жұмысқа барады.",
+   "hypothesis": "ол әр күні жұмысқа барады"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "05",
+   "duration_s": 3.14,
+   "time_s": 0.034,
+   "rtf": 0.011,
+   "wer": 0.75,
+   "reference": "Кездесу сағат нешеде болады.",
+   "hypothesis": "ездесу сағат неше де болады"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "06",
+   "duration_s": 4.03,
+   "time_s": 0.033,
+   "rtf": 0.008,
+   "wer": 0.167,
+   "reference": "Менің отбасым өте үлкен және достық.",
+   "hypothesis": "менің отбасым өте үлкен және досты"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "07",
+   "duration_s": 2.82,
+   "time_s": 0.03,
+   "rtf": 0.011,
+   "wer": 0.0,
+   "reference": "Біз кеше кешкі асқа бірге жиналдық.",
+   "hypothesis": "біз кеше кешкі асқа бірге жиналдық"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "08",
+   "duration_s": 3.36,
+   "time_s": 0.028,
+   "rtf": 0.008,
+   "wer": 0.167,
+   "reference": "Қалада көп көлік және адам бар.",
+   "hypothesis": "қалада көп көлек және адам бар"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "09",
+   "duration_s": 2.93,
+   "time_s": 0.028,
+   "rtf": 0.009,
+   "wer": 0.333,
+   "reference": "Мен дүкеннен жаңа киім сатып алдым.",
+   "hypothesis": "мен дүкіннен жаңа кейін сатып алдым"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "10",
+   "duration_s": 4.03,
+   "time_s": 0.023,
+   "rtf": 0.006,
+   "wer": 0.667,
+   "reference": "Автобус аялдамасы біздің үйге жақын орналасқан.",
+   "hypothesis": "ақ тоблысы аялдамасы біздің үйге шақын орналастан"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "11",
+   "duration_s": 4.37,
+   "time_s": 0.029,
+   "rtf": 0.007,
+   "wer": 0.333,
+   "reference": "Сабақтар таңертең ерте басталады және бітеді.",
+   "hypothesis": "сабақтар таңертең ерте бас талады және бітеді"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "12",
+   "duration_s": 4.13,
+   "time_s": 0.029,
+   "rtf": 0.007,
+   "wer": 0.167,
+   "reference": "Жұмыста мен құжаттармен өте көп айналысамын.",
+   "hypothesis": "жұмыста мен ұжаттармен өте көп айналысамын"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "13",
+   "duration_s": 3.33,
+   "time_s": 0.026,
+   "rtf": 0.008,
+   "wer": 0.167,
+   "reference": "Далада қатты жел соғып тұрған жоқ.",
+   "hypothesis": "далада қатты жел солып тұрған жоқ"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "14",
+   "duration_s": 4.38,
+   "time_s": 0.033,
+   "rtf": 0.008,
+   "wer": 0.167,
+   "reference": "Мен досыммен кездесуге нақты уақыт белгіледім.",
+   "hypothesis": "мен досыммен кездешуге нақты уақыт белгіледім"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "15",
+   "duration_s": 3.79,
+   "time_s": 0.029,
+   "rtf": 0.008,
+   "wer": 0.167,
+   "reference": "Бұл дәмді тағамды анам пісірген болатын.",
+   "hypothesis": "бұл дәмді тағамды анан пісірген болатын"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "16",
+   "duration_s": 7.1,
+   "time_s": 0.042,
+   "rtf": 0.006,
+   "wer": 0.583,
+   "reference": "Менің қарт әкем жұмысқа автобуспен барады және кешқұрым үйге қатты шаршап қайтады.",
+   "hypothesis": "менің қарды әкем жұмысқа алтобуспен барады және кеш ғұрым үйіге қатпы шарша қайтады"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "17",
+   "duration_s": 6.14,
+   "time_s": 0.037,
+   "rtf": 0.006,
+   "wer": 0.182,
+   "reference": "Біз демалыста ауылға барып таза ауа жұтып өте жақсы демалып қайтамыз.",
+   "hypothesis": "біз демаыста ауылға барып таза ауға жұтып өте жақсы демалып қайтамыз"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "18",
+   "duration_s": 6.53,
+   "time_s": 0.038,
+   "rtf": 0.006,
+   "wer": 0.273,
+   "reference": "Сауда орталығында көп адам бар және бағалар өте қымбат болып тұр.",
+   "hypothesis": "сауда орталығында көп адан бар және бағалар өте қымбат болыпты"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "19",
+   "duration_s": 7.47,
+   "time_s": 0.039,
+   "rtf": 0.005,
+   "wer": 0.364,
+   "reference": "Мектепте оқушылар математика мен қазақ тілін жақсы үйреніп жүргенін мен байқадым.",
+   "hypothesis": "мектепке оқушылар математикамен қазақ тілін жақсы үйреніп жүргенін мен байғадым"
+  },
+  {
+   "model": "wav2vec2-xlsr-kk",
+   "device": "cuda",
+   "id": "20",
+   "duration_s": 7.84,
+   "time_s": 0.047,
+   "rtf": 0.006,
+   "wer": 0.182,
+   "reference": "Мен таңертең ерте тұрып жаттығу жасауды қатты ұнатамын себебі денсаулық маңызды.",
+   "hypothesis": "мен таңертең ерте тұрып жатты бу жасауды қатты ұнатамын себебі денсаулық маңызды"
+  }
+ ]
+}

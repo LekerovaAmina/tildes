@@ -42,6 +42,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       DJANGO_DEBUG: "1"
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,core
+      # LLM-прокси (сервис llm ниже). Ключ LLM_API_KEY — в backend/.env
+      LLM_BASE_URL: http://llm:3001/v1
+      # ИИ-сервис: задачи ai.process_answer уходят в Redis (REDIS_URL), результат приходит
+      # на /api/internal/ai-results/ с этим ключом (infra/.env)
+      AI_INTERNAL_KEY: ${AI_INTERNAL_KEY:-}
     volumes:
       - ../backend:/app
     ports:
@@ -67,6 +72,65 @@ services:
     depends_on:
       - core
 
+  # FreeLLMAPI (github.com/tashfeenahmed/freellmapi): бесплатные ключи разных LLM-провайдеров
+  # за одним OpenAI-совместимым API. Дашборд и API — http://localhost:3001
+  llm:
+    image: ghcr.io/tashfeenahmed/freellmapi:latest
+    restart: unless-stopped
+    environment:
+      # Ключ шифрования ключей провайдеров (64 hex-символа) — в infra/.env. Не менять после первого запуска.
+      ENCRYPTION_KEY: ${LLM_ENCRYPTION_KEY:?впишите LLM_ENCRYPTION_KEY в infra/.env (шаблон — infra/.env.example)}
+      PORT: "3001"
+    volumes:
+      - llmdata:/app/server/data
+    ports:
+      - "127.0.0.1:3001:3001"
+
+  # AI-сервис (ai-service/): распознавание казахской речи. Не стартует по умолчанию —
+  # только с профилем: docker compose --profile ai up -d ai. API — http://localhost:8001/docs
+  ai:
+    build:
+      context: ../ai-service
+    profiles: ["ai"]
+    restart: unless-stopped
+    environment:
+      # ключи моделей из ai-service/app/asr.py или id с Hugging Face; первая — по умолчанию
+      ASR_MODELS: ${ASR_MODELS:-wav2vec2-xlsr-kk}
+      ASR_DEVICE: cpu
+    volumes:
+      - ../ai-service/app:/app/app
+      - hfmodels:/models  # кэш моделей Hugging Face: качаются один раз
+    ports:
+      - "127.0.0.1:8001:8000"
+
+  # Воркер ИИ-сервиса: берёт задачи ai.process_answer из Redis (очередь ai), результат шлёт в core
+  ai-worker:
+    build:
+      context: ../ai-service
+    profiles: ["ai"]
+    restart: unless-stopped
+    command: ["celery", "-A", "app.worker", "worker", "-Q", "ai", "-c", "1", "--loglevel=info"]
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CORE_URL: http://core:8000
+      AI_INTERNAL_KEY: ${AI_INTERNAL_KEY:-}
+      ASR_MODELS: ${ASR_MODELS:-wav2vec2-xlsr-kk}
+      ASR_DEVICE: cpu
+      # грамматика и лексика ответов на вопросы (app/language.py); пустой ключ — проверка без них
+      LLM_BASE_URL: http://llm:3001/v1
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-auto}
+    volumes:
+      - ../ai-service/app:/app/app
+      - hfmodels:/models
+    healthcheck:
+      disable: true  # HEALTHCHECK образа проверяет HTTP /health, а у воркера HTTP нет
+    depends_on:
+      redis:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  llmdata:
+  hfmodels:
   frontend_node_modules:
