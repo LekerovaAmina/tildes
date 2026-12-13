@@ -846,7 +846,8 @@ paths:
   /api/cards/review/:
     get:
       operationId: cards_review_list
-      description: 'Колода «Повторение»: слова из пройденных тем, трудные — чаще.'
+      description: 'Колода «Повторение» по SM-2: слова, срок которых пришёл (due_at
+        ≤ сейчас), самые просроченные — первыми.'
       summary: Колода «Повторение»
       parameters:
       - in: header
@@ -872,6 +873,44 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ReviewCard'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/cards/review/summary/:
+    get:
+      operationId: cards_review_summary_retrieve
+      description: due — к повторению сейчас; next_due_at — ближайший будущий срок,
+        next_count — сколько слов наступает в тот же день.
+      summary: Сколько слов ждёт повторения
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      tags:
+      - cards
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewSummary'
           description: ''
         '400':
           content:
@@ -931,6 +970,45 @@ paths:
               schema:
                 $ref: '#/components/schemas/Detail'
           description: Не найдено
+  /api/internal/tts-results/{id}/:
+    post:
+      operationId: internal_tts_results_create
+      description: Вызывает только воркер ai-service. Озвучка устаревшего текста не
+        сохраняется (accepted=false).
+      summary: Озвучка реплики от ИИ-сервиса
+      parameters:
+      - in: header
+        name: X-Internal-Key
+        schema:
+          type: string
+        description: общий секрет ядра и ИИ-сервиса (AI_INTERNAL_KEY)
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - internal
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TtsResultRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TtsAccepted'
+          description: ''
+        '403':
+          description: Неверный X-Internal-Key
+        '404':
+          description: Шаг удалён
   /api/leaderboard/:
     get:
       operationId: leaderboard_retrieve
@@ -1995,6 +2073,48 @@ paths:
                 type: object
                 additionalProperties: {}
           description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
+  /api/panel/lessons/{id}/scenario/tts/:
+    post:
+      operationId: panel_lessons_scenario_tts_create
+      description: 'Заказывает синтез всех вопросов без аудио учителя, даже готовых
+        (например, после смены голоса TTS_MODEL). Обычно не нужно: при сохранении
+        сценария новые и изменённые вопросы озвучиваются сами.'
+      summary: Озвучить вопросы сценария заново
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelScenario'
+          description: ''
         '401':
           content:
             application/json:
@@ -3204,6 +3324,50 @@ paths:
               schema:
                 $ref: '#/components/schemas/Detail'
           description: Передан недействительный токен
+  /api/progress/speaking/:
+    get:
+      operationId: progress_speaking_retrieve
+      description: Из user_daily_stats (собирается, когда готов разбор звонка) и готовых
+        разборов. weeks — сколько последних недель (1…26, по умолчанию 8); неделя
+        начинается в понедельник.
+      summary: 'Прогресс речи: темп по неделям, навыки по звонкам, слабые места'
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: query
+        name: weeks
+        schema:
+          type: integer
+        description: недель в графике темпа
+      tags:
+      - speaking
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpeakingProgress'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
   /api/speaking/consent/:
     get:
       operationId: speaking_consent_retrieve
@@ -3716,9 +3880,19 @@ components:
           type: integer
         again:
           type: integer
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Следующее повторение (SM-2)
+        interval_days:
+          type: integer
+          description: Интервал SM-2, дней
       required:
       - again
+      - due_at
       - gained
+      - interval_days
       - learned
       - points
     CardCompleteRequest:
@@ -4136,6 +4310,9 @@ components:
           type: string
         said:
           type: string
+        score:
+          type: integer
+          description: балл звука 0…100 (фонемная модель)
       required:
       - got
       - letter
@@ -4148,6 +4325,9 @@ components:
           type: integer
         ok:
           type: integer
+        score:
+          type: integer
+          description: средний балл звука 0…100 (фонемная модель)
       required:
       - ok
       - total
@@ -4455,6 +4635,31 @@ components:
       - started_at
       - student
       - total
+    PanelAiGrammar:
+      type: object
+      properties:
+        checked:
+          type: integer
+          description: ответов на вопросы проверено LLM сегодня
+        local:
+          type: integer
+          description: из них локальной моделью на сервере Tildes
+        model:
+          type: string
+          nullable: true
+          description: последняя модель
+        morph:
+          type: boolean
+          description: исправления проверялись apertium-kaz
+        dropped:
+          type: integer
+          description: исправлений модели отброшено apertium-kaz
+      required:
+      - checked
+      - dropped
+      - local
+      - model
+      - morph
     PanelAiQueue:
       type: object
       properties:
@@ -4474,6 +4679,11 @@ components:
           format: double
           nullable: true
           description: среднее время проверки ответа, с
+        grammar:
+          allOf:
+          - $ref: '#/components/schemas/PanelAiGrammar'
+          nullable: true
+          description: проверка грамматики за сегодня; null — проверок не было
         stuck:
           type: integer
           description: в очереди дольше 5 минут — воркер не запущен или не может отдать
@@ -4489,6 +4699,7 @@ components:
       - calls
       - done_today
       - failed_today
+      - grammar
       - pending
       - stuck
     PanelBlock:
@@ -5388,9 +5599,25 @@ components:
         audio_id:
           type: integer
           nullable: true
+        tts_status:
+          type: string
+          readOnly: true
+          description: 'озвучка: "" — не нужна, pending | ready | failed'
+        tts_error:
+          type: string
+          readOnly: true
+        voice_url:
+          type: string
+          format: uri
+          readOnly: true
+          nullable: true
+          description: 'что услышит ученик: аудио учителя или готовый синтез'
       required:
       - text_kz
+      - tts_error
+      - tts_status
       - type
+      - voice_url
     PanelStepRequest:
       type: object
       properties:
@@ -5632,6 +5859,13 @@ components:
       properties:
         id:
           type: integer
+          description: Карточка урока (lesson_words)
+        word_id:
+          type: integer
+          description: Слово в словаре (dictionary_words)
+        used_in:
+          type: integer
+          description: В скольких уроках есть это слово; правка меняет его везде
         kz:
           type: string
         ru:
@@ -5663,6 +5897,8 @@ components:
       - ru
       - status
       - transcription
+      - used_in
+      - word_id
     PanelWordWriteRequest:
       type: object
       properties:
@@ -5940,6 +6176,44 @@ components:
       - number
       - title_kz
       - title_ru
+    Phone:
+      type: object
+      properties:
+        ipa:
+          type: string
+          description: ожидаемый звук, МФА
+        letter:
+          type: string
+          description: буква эталона
+        word:
+          type: string
+        w:
+          type: integer
+          description: номер слова в эталоне без пунктуации
+        pos:
+          type: integer
+          description: номер буквы в слове
+        score:
+          type: integer
+          description: '0…100: насколько звук похож на правильный'
+        heard_letter:
+          type: string
+          nullable: true
+          description: что прозвучало вместо него
+        start:
+          type: number
+          format: double
+          description: секунды от начала речи
+        end:
+          type: number
+          format: double
+      required:
+      - ipa
+      - letter
+      - pos
+      - score
+      - w
+      - word
     Progress:
       type: object
       properties:
@@ -5991,6 +6265,111 @@ components:
       - readTopics
       - streak
       - wordStats
+    ProgressCall:
+      type: object
+      properties:
+        call_id:
+          type: string
+          format: uuid
+        lesson_id:
+          type: integer
+        title:
+          type: string
+        date:
+          type: string
+          format: date-time
+        score:
+          type: integer
+          nullable: true
+        skills:
+          type: object
+          additionalProperties:
+            type: integer
+          description: '{навык: 0…100}'
+      required:
+      - call_id
+      - date
+      - lesson_id
+      - score
+      - skills
+      - title
+    ProgressSkill:
+      type: object
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        value:
+          type: integer
+          description: среднее за последние 3 звонка
+        change:
+          type: integer
+          nullable: true
+          description: к 3 предыдущим; null — звонков мало
+        calls:
+          type: integer
+      required:
+      - calls
+      - change
+      - key
+      - name
+      - value
+    ProgressTotals:
+      type: object
+      properties:
+        calls:
+          type: integer
+        answers:
+          type: integer
+        speech_min:
+          type: number
+          format: double
+        days:
+          type: integer
+          description: дней со звонками
+      required:
+      - answers
+      - calls
+      - days
+      - speech_min
+    ProgressWeek:
+      type: object
+      properties:
+        week_start:
+          type: string
+          format: date
+          description: понедельник недели
+        calls:
+          type: integer
+        answers:
+          type: integer
+          description: проверенных ответов
+        wpm:
+          type: integer
+          nullable: true
+          description: средний темп, слов в минуту; null — не говорил
+        speech_min:
+          type: number
+          format: double
+          description: минут речи
+        long_pauses_per_10:
+          type: number
+          format: double
+          nullable: true
+          description: пауз ≥ 1,5 с на 10 ответов
+        score:
+          type: integer
+          nullable: true
+          description: средняя оценка звонков
+      required:
+      - answers
+      - calls
+      - long_pauses_per_10
+      - score
+      - speech_min
+      - week_start
+      - wpm
     PublicationStatusEnum:
       enum:
       - draft
@@ -6251,6 +6630,10 @@ components:
             $ref: '#/components/schemas/ReviewError'
         comment:
           type: string
+        checker:
+          allOf:
+          - $ref: '#/components/schemas/ReviewChecker'
+          description: 'кто проверял: модель и морфология'
       required:
       - comment
       - corrected
@@ -6270,13 +6653,52 @@ components:
           type: integer
         hard:
           type: boolean
-          description: Трудное слово — показывается чаще
+          description: 'Трудное слово: «ещё раз» не реже, чем «выучил», и хотя бы
+            дважды'
+        due_at:
+          type: string
+          format: date-time
+          description: Когда слово стало доступно для повторения (SM-2)
+        interval_days:
+          type: integer
+          description: Текущий интервал SM-2, дней
       required:
+      - due_at
       - hard
       - id
+      - interval_days
       - kz
       - module_id
       - ru
+    ReviewChecker:
+      type: object
+      properties:
+        provider:
+          type: string
+          description: local — модель на сервере Tildes, proxy — внешний прокси
+        model:
+          type: string
+        morph:
+          type: boolean
+          description: исправления проверены apertium-kaz
+        dropped:
+          type: integer
+          description: сколько исправлений модели отброшено проверкой
+        unknown_in_answer:
+          type: array
+          items:
+            type: string
+          description: слова ответа, которых нет в словаре apertium-kaz
+        seconds:
+          type: number
+          format: double
+      required:
+      - dropped
+      - model
+      - morph
+      - provider
+      - seconds
+      - unknown_in_answer
     ReviewError:
       type: object
       properties:
@@ -6289,10 +6711,36 @@ components:
         why:
           type: string
           description: объяснение по-русски
+        verified:
+          type: boolean
+          nullable: true
+          description: исправление проверено apertium-kaz; null — морфология недоступна
       required:
       - right
       - why
       - wrong
+    ReviewSummary:
+      type: object
+      properties:
+        due:
+          type: integer
+          description: Слов к повторению сейчас
+        next_due_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Ближайший будущий срок
+        next_count:
+          type: integer
+          description: Сколько слов на ближайший срок
+        total:
+          type: integer
+          description: Слов в расписании всего
+      required:
+      - due
+      - next_count
+      - next_due_at
+      - total
     RoleEnum:
       enum:
       - student
@@ -6351,6 +6799,34 @@ components:
         * `reading` - reading
         * `fluency` - fluency
         * `answers` - answers
+    SpeakingProgress:
+      type: object
+      properties:
+        weeks:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressWeek'
+        calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressCall'
+          description: последние звонки, от старого к новому
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressSkill'
+        weak:
+          $ref: '#/components/schemas/WeakSpots'
+        totals:
+          allOf:
+          - $ref: '#/components/schemas/ProgressTotals'
+          description: за период weeks
+      required:
+      - calls
+      - skills
+      - totals
+      - weak
+      - weeks
     Step:
       type: object
       properties:
@@ -6538,6 +7014,55 @@ components:
       required:
       - token
       - user
+    TtsAccepted:
+      type: object
+      properties:
+        accepted:
+          type: boolean
+          description: false — реплику уже изменили, озвучка устарела
+        tts_status:
+          type: string
+      required:
+      - accepted
+      - tts_status
+    TtsResultRequest:
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/TtsResultStatusEnum'
+        text:
+          type: string
+          minLength: 1
+          description: текст, который озвучен (сверяется с текущей репликой)
+        audio_b64:
+          type: string
+          default: ''
+          description: mp3 в base64
+        mime_type:
+          type: string
+          minLength: 1
+          default: audio/mpeg
+        duration_s:
+          type: number
+          format: double
+          nullable: true
+        model:
+          type: string
+          default: ''
+        error:
+          type: string
+          default: ''
+      required:
+      - status
+      - text
+    TtsResultStatusEnum:
+      enum:
+      - done
+      - failed
+      type: string
+      description: |-
+        * `done` - Готово
+        * `failed` - Ошибка
     Turn:
       type: object
       properties:
@@ -6593,6 +7118,14 @@ components:
           type: number
           format: double
           description: 'read_aloud: доля ошибок по буквам'
+        phones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Phone'
+          description: 'read_aloud: оценка каждого звука эталона'
+        phones_score:
+          type: integer
+          description: 'read_aloud: средний балл звуков 0…100'
         review:
           allOf:
           - $ref: '#/components/schemas/Review'
@@ -6674,6 +7207,94 @@ components:
       - region
       - region_label
       - role
+    WeakFix:
+      type: object
+      properties:
+        code:
+          type: string
+        title:
+          type: string
+        count:
+          type: integer
+      required:
+      - code
+      - count
+      - title
+    WeakGrammar:
+      type: object
+      properties:
+        wrong:
+          type: string
+        right:
+          type: string
+        why:
+          type: string
+        date:
+          type: string
+          format: date-time
+      required:
+      - date
+      - right
+      - why
+      - wrong
+    WeakSkill:
+      type: object
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        value:
+          type: integer
+      required:
+      - key
+      - name
+      - value
+    WeakSound:
+      type: object
+      properties:
+        letter:
+          type: string
+        total:
+          type: integer
+        ok:
+          type: integer
+        rate:
+          type: integer
+          description: '% верных'
+      required:
+      - letter
+      - ok
+      - rate
+      - total
+    WeakSpots:
+      type: object
+      properties:
+        sounds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeakSound'
+          description: звуки с наименьшей долей верных за 30 дней
+        fixes:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeakFix'
+          description: частые подсказки «что исправить» за 30 дней
+        grammar:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeakGrammar'
+          description: последние грамматические ошибки
+        skill:
+          allOf:
+          - $ref: '#/components/schemas/WeakSkill'
+          nullable: true
+          description: самый слабый навык
+      required:
+      - fixes
+      - grammar
+      - skill
+      - sounds
     Word:
       type: object
       properties:

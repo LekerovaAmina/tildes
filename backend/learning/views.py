@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Exists, F, Min, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -9,7 +9,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
-from . import services
+from . import services, srs
 from .models import (
     CardAnswer,
     CardResult,
@@ -22,8 +22,9 @@ from .models import (
     QuizAttemptAnswer,
     User,
     UserLessonProgress,
+    DictionaryWord,
+    LessonWord,
     UserWordProgress,
-    Word,
 )
 from .auth import DetailSerializer, OkSerializer
 from .serializers import (
@@ -43,6 +44,7 @@ from .serializers import (
     QuizSubmitSerializer,
     ReadSerializer,
     ReviewCardSerializer,
+    ReviewSummarySerializer,
     level_data,
     module_detail as module_detail_data,
     module_quiz,
@@ -173,23 +175,55 @@ def open_session(user):
 )
 @api_view(['GET'])
 def cards_review(request):
-    """Колода «Повторение»: слова из пройденных тем, трудные — чаще."""
+    """Колода «Повторение» по SM-2: слова, срок которых пришёл (due_at ≤ сейчас), самые просроченные — первыми."""
     user = get_user(request)
     try:
         size = max(1, min(int(request.query_params.get('size', services.REVIEW_SIZE)), 100))
     except ValueError:
         raise ValidationError({'size': 'Нужно число'})
-    module_ids = completed_modules(user)
-    words = list(
-        services.published(Word.objects)
-        .filter(lesson__module_id__in=module_ids, lesson__status='published', lesson__module__status='published')
-        .select_related('lesson')
+    deck = list(
+        review_progress(user).filter(due_at__lte=timezone.now())
+        .select_related('word').annotate(module_id=Min(
+            'word__lesson_links__lesson__module_id',
+            filter=Q(word__lesson_links__status='published', word__lesson_links__lesson__status='published'),
+        ))
+        .order_by('due_at', 'ease', 'word_id')[:size]
     )
-    progress = {p.word_id: p for p in user.word_progress.filter(word__in=words)}
-    deck = services.build_review_deck(words, progress, size)
     return Response([
-        {**word_data(w, w.lesson.module_id), 'hard': services.is_hard(progress.get(w.id))} for w in deck
+        {'id': p.word_id, 'kz': p.word.kz, 'ru': p.word.ru, 'module_id': p.module_id, 'hard': services.is_hard(p),
+         'due_at': p.due_at, 'interval_days': p.interval_days}
+        for p in deck
     ])
+
+
+@extend_schema(
+    summary='Сколько слов ждёт повторения',
+    description='due — к повторению сейчас; next_due_at — ближайший будущий срок, next_count — сколько слов наступает в тот же день.',
+    parameters=[DEVICE_ID],
+    responses={200: ReviewSummarySerializer, **USER_ERRORS},
+)
+@api_view(['GET'])
+def cards_review_summary(request):
+    user = get_user(request)
+    now = timezone.now()
+    qs = review_progress(user)
+    upcoming = qs.filter(due_at__gt=now).order_by('due_at').values_list('due_at', flat=True).first()
+    return Response({
+        'due': qs.filter(due_at__lte=now).count(),
+        'next_due_at': upcoming,
+        # все слова того же календарного дня, а не только с тем же временем
+        'next_count': qs.filter(due_at__gt=now, due_at__lt=srs.day_start(upcoming, 1)).count() if upcoming else 0,
+        'total': qs.count(),
+    })
+
+
+def review_progress(user):
+    """Прогресс по словам, которые сейчас есть хотя бы в одном опубликованном уроке опубликованной темы."""
+    visible = LessonWord.objects.filter(
+        word_id=OuterRef('word_id'), status='published',
+        lesson__status='published', lesson__module__status='published',
+    )
+    return user.word_progress.filter(due_at__isnull=False).filter(Exists(visible))
 
 
 @extend_schema(
@@ -203,12 +237,13 @@ def cards_review(request):
 def cards_answer(request):
     user = get_user(request)
     data = validated(CardAnswerSerializer, request)
-    word = get_object_or_404(Word, pk=data['word_id'])
+    word = get_object_or_404(DictionaryWord, pk=data['word_id'])
     result = data['result']
 
     wp, _ = UserWordProgress.objects.select_for_update().get_or_create(user=user, word=word)
     counter = 'learned_count' if result == CardResult.LEARNED else 'again_count'
     setattr(wp, counter, getattr(wp, counter) + 1)
+    srs.schedule(wp, result)  # до last_result: SM-2 смотрит на предыдущий ответ
     wp.last_result = result
     wp.last_seen_at = timezone.now()
     wp.save()
@@ -225,7 +260,10 @@ def cards_answer(request):
         points_earned=F('points_earned') + gained,
         **{counter: F(counter) + 1},
     )
-    return Response({'gained': gained, 'points': user.points, 'learned': wp.learned_count, 'again': wp.again_count})
+    return Response({
+        'gained': gained, 'points': user.points, 'learned': wp.learned_count, 'again': wp.again_count,
+        'due_at': wp.due_at, 'interval_days': wp.interval_days,
+    })
 
 
 @extend_schema(
@@ -336,13 +374,6 @@ def topic_read(request):
 
 
 # ---------- Прогресс и рейтинг ----------
-
-def completed_modules(user):
-    return list(
-        user.lesson_progress.filter(cards_completions__gt=0)
-        .values_list('lesson__module_id', flat=True).distinct()
-    )
-
 
 @extend_schema(
     methods=['GET'], summary='Прогресс пользователя', parameters=[DEVICE_ID],

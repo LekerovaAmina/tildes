@@ -22,7 +22,8 @@ from .models import (
     Status,
     Text,
     User,
-    Word,
+    DictionaryWord,
+    LessonWord,
 )
 
 admin.site.site_title = 'Tildes'
@@ -158,9 +159,10 @@ class LessonBlockInline(admin.TabularInline):
 
 
 class WordInline(admin.TabularInline):
-    model = Word
+    model = LessonWord
     extra = 1
-    fields = ['sort_order', 'kz', 'ru', 'transcription', 'part_of_speech', 'status']
+    fields = ['sort_order', 'word', 'status']
+    autocomplete_fields = ['word']
 
 
 class TextInline(admin.StackedInline):
@@ -178,12 +180,24 @@ class LessonAdmin(AuditedAdmin):
     inlines = [LessonBlockInline, WordInline, TextInline]
 
 
-@admin.register(Word)
-class WordAdmin(AuditedAdmin):
-    list_display = ['kz', 'ru', 'lesson', 'status']
-    list_filter = ['lesson__module__level', 'lesson__module', 'status']
+class WordLessonsInline(admin.TabularInline):
+    model = LessonWord
+    extra = 0
+    fields = ['lesson', 'sort_order', 'status']
+    raw_id_fields = ['lesson']
+
+
+@admin.register(DictionaryWord)
+class DictionaryWordAdmin(AuditedAdmin):
+    list_display = ['kz', 'ru', 'part_of_speech', 'lesson_count']
+    list_filter = ['lesson_links__lesson__module__level']
     search_fields = ['kz', 'ru']
     raw_id_fields = ['image', 'audio']
+    inlines = [WordLessonsInline]
+
+    @admin.display(description='Уроков')
+    def lesson_count(self, obj):
+        return obj.lesson_links.count()
 
 
 @admin.register(Text)

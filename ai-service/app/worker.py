@@ -7,6 +7,9 @@
 Результат — или ошибка со статусом failed и понятным ученику текстом — уходит в ядро:
     POST {CORE_URL}/api/internal/ai-results/<answer_id>/   с заголовком X-Internal-Key
 
+Вторая задача — ai.synthesize_step: озвучка реплики персонажа (app/tts.py) при сохранении сценария учителем.
+Результат (mp3 в base64) — POST {CORE_URL}/api/internal/tts-results/<step_id>/.
+
 Запуск: celery -A app.worker worker -Q ai -c 1 --loglevel=info
 """
 import base64
@@ -18,6 +21,7 @@ import requests
 from celery import Celery
 from celery.signals import worker_process_init
 
+from . import phonemes, tts
 from .analysis import analyze
 from .asr import SAMPLE_RATE, AudioError, ModelManager, ModelNotReady, decode_audio
 from .config import get_settings
@@ -58,14 +62,19 @@ def _preload(**_):
     if get_settings().preload:
         get_vad()
         get_manager().load_all()
+        if phonemes.is_enabled():
+            try:
+                phonemes.get_model()
+            except Exception as e:  # noqa: BLE001 — модель не скачалась: буквы будут проверяться по тексту
+                log.warning('фонемная модель не загружена: %r', e)
 
 
 class CallbackError(Exception):
     pass
 
 
-def send_result(answer_id, payload):
-    url = f'{CORE_URL}/api/internal/ai-results/{answer_id}/'
+def send_result(answer_id, payload, path='ai-results'):
+    url = f'{CORE_URL}/api/internal/{path}/{answer_id}/'
     try:
         r = requests.post(url, json=payload, headers={'X-Internal-Key': INTERNAL_KEY}, timeout=15)
     except requests.RequestException as e:
@@ -134,8 +143,11 @@ def process(kind, expected_text, text=None, audio_b64=None, model=None, language
     scores = score_answer(expected_text, transcript)
     # ответ на вопрос: грамматика и лексика — через LLM; LLM нет или не ответил — проверка без них
     review = check_answer(prompt, transcript) if task == 'question' else None
+    # чтение вслух: каждый звук — фонемной моделью; её нет или ошибка — буквы по распознанному тексту
+    speech = extra.pop('_speech', None)
+    phones = _assess_sounds(speech, expected_text) if task == 'read_aloud' else None
     if audio_b64:
-        details = analyze(task, expected_text, transcript, segments, duration, review)
+        details = analyze(task, expected_text, transcript, segments, duration, review, phones)
     else:
         details = {'task': task, **({'review': review} if review else {})}
     # вопрос: верного ответа нет — оценку ставит ядро (осмысленный ответ засчитывается)
@@ -147,6 +159,16 @@ def process(kind, expected_text, text=None, audio_b64=None, model=None, language
         'result': {**scores, **details, **extra, 'kind': kind,
                    'processing_s': round(time.perf_counter() - started, 3)},
     }
+
+
+def _assess_sounds(speech, expected_text):
+    if speech is None or not phonemes.is_enabled() or not (expected_text or '').strip():
+        return None
+    try:
+        return phonemes.assess(speech, expected_text)
+    except Exception as e:  # noqa: BLE001 — без оценки звуков разбор остаётся (буквы по тексту)
+        log.warning('оценка звуков не удалась: %r', e)
+        return None
 
 
 def _listen(audio_b64, model, language, max_audio_s):
@@ -167,8 +189,9 @@ def _listen(audio_b64, model, language, max_audio_s):
 
     manager = get_manager()
     model = model or manager.default
+    speech = trim(audio, segments)
     try:
-        transcript = manager.transcribe(trim(audio, segments), model, language)
+        transcript = manager.transcribe(speech, model, language)
     except ModelNotReady:
         raise
     except Exception as e:
@@ -176,7 +199,8 @@ def _listen(audio_b64, model, language, max_audio_s):
     if not normalize(transcript):
         raise Failed('not_recognized', f'ASR вернула пустой текст ({sum(b - a for a, b in segments):.1f} c речи)')
     return transcript, segments, duration, {'model': model, 'audio_duration_s': round(duration, 2), 'vad': get_vad().name,
-                                            'segments': [[round(a, 2), round(b, 2)] for a, b in segments]}
+                                            'segments': [[round(a, 2), round(b, 2)] for a, b in segments],
+                                            '_speech': speech}
 
 
 @app.task(name='ai.process_answer', bind=True, max_retries=8)
@@ -201,3 +225,26 @@ def process_answer(self, answer_id, kind, expected_text, text=None, audio_b64=No
         # ядро недоступно: повторяем только отправку, уже посчитанный результат едет в задаче (аудио — нет)
         kwargs = {**self.request.kwargs, 'audio_b64': None, '_payload': payload}
         raise self.retry(exc=e, kwargs=kwargs, countdown=min(300, 5 * 2 ** self.request.retries))
+
+
+@app.task(name='ai.synthesize_step', bind=True, max_retries=8)
+def synthesize_step(self, step_id, text, speaking_rate=1.0, _payload=None):
+    """Озвучка реплики шага сценария → ядро. text возвращается: ядро примет mp3, только если реплику
+    с тех пор не изменили (иначе уже стоит в очереди новая озвучка)."""
+    payload = _payload
+    if payload is None:
+        started = time.perf_counter()
+        try:
+            mp3, duration = tts.synthesize(text, speaking_rate)
+            payload = {'status': 'done', 'text': text, 'audio_b64': base64.b64encode(mp3).decode(),
+                       'mime_type': 'audio/mpeg', 'duration_s': duration, 'model': tts.model_id(),
+                       'processing_s': round(time.perf_counter() - started, 3)}
+        except Exception as e:  # noqa: BLE001 — модель не скачалась, ffmpeg… — ядро покажет учителю
+            log.warning('озвучка шага %s не удалась: %r', step_id, e)
+            payload = {'status': 'failed', 'text': text, 'error': str(e)[:500] or repr(e), 'model': tts.model_id()}
+    log.info('озвучка шага %s: %s', step_id, payload['status'])
+    try:
+        return send_result(step_id, payload, path='tts-results')
+    except CallbackError as e:
+        raise self.retry(exc=e, kwargs={**self.request.kwargs, '_payload': payload},
+                         countdown=min(300, 5 * 2 ** self.request.retries))

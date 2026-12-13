@@ -480,6 +480,20 @@ export function AiQueue() {
               Ответ проверяется в среднем за {String(data.avg_check_s).replace('.', ',')} с (распознавание речи и проверка грамматики).
             </p>
           )}
+          {data.grammar && (
+            <p className="t-small muted" style={{ marginTop: 4 }}>
+              Грамматику проверяет{' '}
+              {data.grammar.local === data.grammar.checked
+                ? `локальная модель ${data.grammar.model} на сервере Tildes`
+                : data.grammar.local
+                  ? `локальная модель (${data.grammar.local} из ${data.grammar.checked} ответов), остальные — внешняя модель`
+                  : `внешняя модель ${data.grammar.model}`}
+              {data.grammar.morph
+                ? ` · исправления сверяет словарь apertium-kaz, сегодня отброшено ${data.grammar.dropped}`
+                : ' · проверка словарём apertium-kaz не подключена'}
+              .
+            </p>
+          )}
           <h3 className="t-h3" style={{ margin: '20px 0 10px' }}>
             Последние звонки
           </h3>

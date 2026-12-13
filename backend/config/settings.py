@@ -30,6 +30,9 @@ SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-dev-only-chang
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DJANGO_DEBUG', '1') == '1'
+if not DEBUG and SECRET_KEY.startswith('django-insecure'):
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured('DJANGO_SECRET_KEY не задан: на сервере впишите его в infra/env/<окружение>.env')
 
 # Через запятую, например: DJANGO_ALLOWED_HOSTS=tildes.kz,www.tildes.kz
 ALLOWED_HOSTS = [
@@ -142,10 +145,27 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.1/howto/static-files/
 
 STATIC_URL = 'static/'
+# Сюда collectstatic складывает файлы Django-админки и Swagger; на сервере их отдаёт nginx (infra/nginx/web.conf)
+STATIC_ROOT = os.environ.get('DJANGO_STATIC_ROOT') or str(BASE_DIR / 'staticfiles')
 
 # Загруженные медиафайлы (таблица media_files)
 MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# --- За прокси с HTTPS (infra/docker-compose.prod.yml: edge-nginx → web → core) ---
+# nginx передаёт X-Forwarded-Proto: по нему Django понимает, что запрос пришёл по https
+if os.environ.get('DJANGO_BEHIND_PROXY') == '1':
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    USE_X_FORWARDED_HOST = True
+    # Редирект http → https и HSTS делает edge-nginx (infra/nginx/edge.conf.template); в Django их не дублируем:
+    # ai-worker ходит в core по http внутри docker-сети, редирект сломал бы ему отправку результатов
+    SILENCED_SYSTEM_CHECKS = ['security.W004', 'security.W008']
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = 'DENY'
+    # HSTS ставит nginx (infra/nginx/edge.conf) — один источник, чтобы не разъехалось
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.1/ref/settings/#default-auto-field

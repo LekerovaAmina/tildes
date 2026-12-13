@@ -12,6 +12,7 @@ from django.db import transaction
 
 from learning.models import Lesson, Status
 from speaking.models import Character, ScenarioStep, SpeakingScenario
+from speaking.tts import queue_tts
 
 DEFAULT_FILE = Path(__file__).resolve().parents[2] / 'fixtures' / 'demo_scenarios.json'
 DEFAULT_SECONDS = {ScenarioStep.Type.READ_ALOUD: 20, ScenarioStep.Type.QUESTION: 30}
@@ -36,7 +37,7 @@ class Command(BaseCommand):
             characters[c['name']], _ = Character.objects.get_or_create(
                 name=c['name'], defaults={'description': c.get('description', '')})
 
-        created = updated = skipped = missing = 0
+        created = updated = skipped = missing = voiced = 0
         for sc in data['scenarios']:
             lesson = Lesson.objects.filter(module__level__code=sc['level'], code=sc['lesson']).first()
             if lesson is None:
@@ -58,7 +59,7 @@ class Command(BaseCommand):
             scenario.character = characters.get(sc.get('character'))
             scenario.status = Status.PUBLISHED
             scenario.save()
-            ScenarioStep.objects.bulk_create(
+            steps = ScenarioStep.objects.bulk_create(
                 ScenarioStep(
                     scenario=scenario, sort_order=i, step_type=st['type'], text_kz=st['kz'], text_ru=st.get('ru', ''),
                     expected_text=st.get('expected', ''),
@@ -67,6 +68,8 @@ class Command(BaseCommand):
                 )
                 for i, st in enumerate(sc['steps'])
             )
+            voiced += queue_tts(steps)  # голос персонажа — заранее, в очереди ИИ-сервиса
 
         self.stdout.write(self.style.SUCCESS(
-            f'Сценарии звонков: создано {created}, перезаписано {updated}, уже были {skipped}, нет урока {missing}'))
+            f'Сценарии звонков: создано {created}, перезаписано {updated}, уже были {skipped}, нет урока {missing}; '
+            f'озвучка заказана для {voiced} реплик'))

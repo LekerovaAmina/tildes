@@ -14,7 +14,7 @@ from .models import (
     QuizQuestion,
     Status,
     Text,
-    Word,
+    LessonWord,
 )
 
 PUBLISHED = Status.PUBLISHED
@@ -25,7 +25,7 @@ PUBLISHED = Status.PUBLISHED
 def modules_with_content(qs):
     """Модули со всем опубликованным содержимым уроков — без запросов в цикле."""
     lessons = Lesson.objects.filter(status=PUBLISHED).order_by('sort_order').prefetch_related(
-        Prefetch('words', Word.objects.filter(status=PUBLISHED).order_by('sort_order')),
+        Prefetch('words', LessonWord.objects.filter(status=PUBLISHED).select_related('word').order_by('sort_order')),
         Prefetch('texts', Text.objects.filter(status=PUBLISHED).order_by('id')),
         Prefetch(
             'grammar_rules',
@@ -62,8 +62,19 @@ def level_data(level):
     }
 
 
-def word_data(word, module_id):
-    return {'id': word.id, 'kz': word.kz, 'ru': word.ru, 'module_id': module_id}
+def word_data(link, module_id):
+    """Карточка ученика по слову урока (LessonWord). id — словарное слово: по нему ведётся прогресс."""
+    return {'id': link.word_id, 'kz': link.word.kz, 'ru': link.word.ru, 'module_id': module_id}
+
+
+def unique_words(links):
+    """Слово, которое есть в нескольких уроках темы, — одна карточка."""
+    seen, out = set(), []
+    for link in links:
+        if link.word_id not in seen:
+            seen.add(link.word_id)
+            out.append(link)
+    return out
 
 
 def grammar_data(rule):
@@ -90,7 +101,7 @@ def module_short(module):
         'emoji': module.emoji,
         'color': module.color,
         'lessons': [l.title_kz for l in lessons],
-        'word_count': sum(len(l.words.all()) for l in lessons),
+        'word_count': len(unique_words(w for l in lessons for w in l.words.all())),
         'question_count': len(quiz.questions.all()) if quiz else 0,
     }
 
@@ -98,7 +109,7 @@ def module_short(module):
 def module_detail(module):
     """Полная тема. Правильные ответы не отдаём — проверка на сервере."""
     lessons = list(module.lessons.all())
-    words = [word_data(w, module.id) for l in lessons for w in l.words.all()]
+    words = [word_data(w, module.id) for w in unique_words(w for l in lessons for w in l.words.all())]
     rule = next((r for l in lessons for r in l.grammar_rules.all()), None)
     text = next((t for l in lessons for t in l.texts.all()), None)
     quiz = module_quiz(module)
@@ -165,7 +176,16 @@ class WordSerializer(serializers.Serializer):
 
 
 class ReviewCardSerializer(WordSerializer):
-    hard = serializers.BooleanField(help_text='Трудное слово — показывается чаще')
+    hard = serializers.BooleanField(help_text='Трудное слово: «ещё раз» не реже, чем «выучил», и хотя бы дважды')
+    due_at = serializers.DateTimeField(help_text='Когда слово стало доступно для повторения (SM-2)')
+    interval_days = serializers.IntegerField(help_text='Текущий интервал SM-2, дней')
+
+
+class ReviewSummarySerializer(serializers.Serializer):
+    due = serializers.IntegerField(help_text='Слов к повторению сейчас')
+    next_due_at = serializers.DateTimeField(allow_null=True, help_text='Ближайший будущий срок')
+    next_count = serializers.IntegerField(help_text='Сколько слов на ближайший срок')
+    total = serializers.IntegerField(help_text='Слов в расписании всего')
 
 
 class GrammarSerializer(serializers.Serializer):
@@ -226,6 +246,8 @@ class CardAnswerResponseSerializer(serializers.Serializer):
     points = serializers.IntegerField(help_text='Баллов всего')
     learned = serializers.IntegerField()
     again = serializers.IntegerField()
+    due_at = serializers.DateTimeField(allow_null=True, help_text='Следующее повторение (SM-2)')
+    interval_days = serializers.IntegerField(help_text='Интервал SM-2, дней')
 
 
 class CardCompleteResponseSerializer(serializers.Serializer):

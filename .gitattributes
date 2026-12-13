@@ -1,1 +1,4 @@
 *.sh text eol=lf
+# Конфиги для Linux-сервера — всегда с LF, даже при клонировании на Windows
+infra/nginx/* text eol=lf
+infra/env/*.example text eol=lf

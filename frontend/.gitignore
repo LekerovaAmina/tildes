@@ -3,3 +3,7 @@ dist
 .env
 .env.local
 .env.*.local
+
+# Playwright: отчёты и трассы прогонов
+e2e/.results/
+playwright-report/

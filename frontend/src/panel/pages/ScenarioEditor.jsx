@@ -7,12 +7,76 @@ import { lessonCrumbs } from './crumbs.js'
 
 // Сценарий звонка урока: персонаж и его реплики (прочитать вслух / ответить на вопрос).
 // API: GET/PUT /api/panel/lessons/{id}/scenario/ (backend/speaking/panel.py), список — GET /api/panel/scenarios/.
+// Вопросы персонажа озвучиваются при сохранении (backend/speaking/tts.py → ai-service): статус у каждого вопроса.
 
 const TYPES = {
   read_aloud: { label: 'Прочитать вслух', hint: 'Ученик читает фразу, ИИ сравнивает с эталоном' },
   question: { label: 'Вопрос', hint: 'Ученик отвечает своими словами — засчитывается ответ от 2 слов' },
 }
 const MAX_STEPS = 30
+const TTS_POLL_MS = 3000
+const TTS_POLL_LIMIT = 40 // ~2 мин: дольше — значит, воркер не запущен
+
+/** Озвучка шагов по сохранённым данным: {id: {tts_status, tts_error, voice_url, text_kz}}; пока есть pending — опрос */
+function useVoices(lessonId, data) {
+  const [voices, setVoices] = useState({})
+  const [stalled, setStalled] = useState(false)
+  useEffect(() => {
+    if (!data?.exists) return setVoices({})
+    const fromSteps = (steps) => Object.fromEntries(steps.map((st) => [st.id, st]))
+    setVoices(fromSteps(data.steps))
+    setStalled(false)
+    if (!data.steps.some((st) => st.tts_status === 'pending')) return
+    let n = 0
+    const t = setInterval(async () => {
+      n += 1
+      try {
+        const fresh = await panelApi.scenario(lessonId) // только статусы озвучки: правки в форме не трогаем
+        setVoices(fromSteps(fresh.steps))
+        if (!fresh.steps.some((st) => st.tts_status === 'pending')) clearInterval(t)
+      } catch {
+        /* следующая попытка */
+      }
+      if (n >= TTS_POLL_LIMIT) {
+        clearInterval(t)
+        setStalled(true)
+      }
+    }, TTS_POLL_MS)
+    return () => clearInterval(t)
+  }, [lessonId, data])
+  return { voices, setVoices, stalled }
+}
+
+/** Голос вопроса в карточке: что услышит ученик, или почему пока не услышит */
+function VoiceState({ step, saved, stalled }) {
+  if (step.type !== 'question') return null
+  if (!saved || saved.text_kz !== step.text_kz || saved.type !== step.type)
+    return <small className="p-muted p-scn-voice">Озвучка появится после сохранения</small>
+  if (saved.audio_id && saved.voice_url)
+    return (
+      <div className="p-scn-voice">
+        <small className="p-muted">Своя запись</small>
+        <audio src={saved.voice_url} controls preload="none" />
+      </div>
+    )
+  if (saved.tts_status === 'ready' && saved.voice_url)
+    return (
+      <div className="p-scn-voice">
+        <small className="p-muted">Голос персонажа (синтез)</small>
+        <audio src={saved.voice_url} controls preload="none" />
+      </div>
+    )
+  if (saved.tts_status === 'pending')
+    return (
+      <small className={`p-scn-voice ${stalled ? 'p-err' : 'p-muted'}`}>
+        {stalled ? 'Озвучка не готова — проверьте, что запущен ИИ-воркер (ai-worker)' : 'Озвучивается…'}
+      </small>
+    )
+  if (saved.tts_status === 'failed')
+    return <small className="p-scn-voice p-err">Озвучка не удалась: {saved.tts_error || 'ошибка синтеза'}. Ученик увидит вопрос текстом.</small>
+  // сохранён до появления озвучки — ученик видит вопрос текстом, пока не нажмут «Озвучить заново»
+  return <small className="p-muted p-scn-voice">Без голоса — нажмите «Озвучить заново» справа</small>
+}
 const MAX_EXAMPLES = 5
 const newStep = (type = 'question') => ({
   type,
@@ -47,6 +111,7 @@ export default function ScenarioEditor() {
   const [busy, setBusy] = useState(false)
   const [savedAt, setSavedAt] = useState(null)
   const [flash, showFlash] = useFlash()
+  const { voices, setVoices, stalled } = useVoices(id, data)
   useCrumbs(lessonCrumbs(data?.lesson, id, 'Сценарий звонка'))
 
   useEffect(() => {
@@ -81,6 +146,21 @@ export default function ScenarioEditor() {
       setData(res)
       setSavedAt(new Date().toISOString())
       showFlash(okText)
+    } catch (e) {
+      showFlash(errorText(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const voiced = data.exists && data.steps.some((st) => st.type === 'question' && !st.audio_id)
+  const revoice = async () => {
+    setBusy(true)
+    try {
+      const res = await panelApi.revoiceScenario(id)
+      setVoices(Object.fromEntries(res.steps.map((st) => [st.id, st])))
+      if (!dirty) setData(res) // форма не менялась — заодно запустится опрос статусов
+      showFlash('Озвучка заказана заново')
     } catch (e) {
       showFlash(errorText(e), 'error')
     } finally {
@@ -188,6 +268,7 @@ export default function ScenarioEditor() {
                       </label>
                       <small className="p-muted">{TYPES[st.type].hint}</small>
                     </div>
+                    <VoiceState step={st} saved={st.id ? voices[st.id] : null} stalled={stalled} />
                     <div className="p-form-2">
                       <label className="p-field">
                         <span>{st.type === 'read_aloud' ? 'Фраза для чтения' : 'Вопрос'} (қазақша)</span>
@@ -266,6 +347,11 @@ export default function ScenarioEditor() {
               </li>
             ))}
           </ol>
+          {voiced && (
+            <button className="p-btn p-btn-sm" onClick={revoice} disabled={busy} title="Синтезировать голос всех вопросов заново">
+              <Icon name="volume" size={14} /> Озвучить заново
+            </button>
+          )}
           {data.exists && data.status === 'published' && !lessonDraft && (
             <a href={`/lessons/${id}/call`} target="_blank" rel="noreferrer" className="p-btn p-btn-sm">
               <Icon name="phone" size={14} /> Открыть звонок

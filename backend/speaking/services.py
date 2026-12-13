@@ -52,7 +52,7 @@ def answer_status(answer):
 
 
 # Что из результата воркера попадает в разбор шага (app/analysis.py в ai-service)
-TURN_FIELDS = ('hints', 'pace', 'words', 'letters', 'letter_errors', 'cer', 'review')
+TURN_FIELDS = ('hints', 'pace', 'words', 'letters', 'letter_errors', 'cer', 'review', 'phones', 'phones_score')
 KZ_LETTERS = 'әғқңөұүһі'
 TIPS = 3
 
@@ -116,6 +116,9 @@ def build_report(session):
         report.status = CallReport.State.READY
         report.ready_at = timezone.now()
     report.save()
+    if report.status == CallReport.State.READY:
+        from .stats import on_report_ready  # stats импортирует отсюда подсказки и буквы
+        on_report_ready(report)  # статистика дня для отчёта о прогрессе
     return report
 
 
@@ -172,7 +175,9 @@ def call_skills(turns, sounds):
     letters_total = sum(s['total'] for s in sounds.values())
     letters = sum(s['ok'] for s in sounds.values()) / letters_total * 100 if letters_total else None
     chars = mean([max(0, 1 - t['cer']) * 100 for t in read if t.get('cer') is not None])
-    pron = [x for x in (letters, chars) if x is not None]
+    # оценка каждого звука фонемной моделью точнее, чем «буква совпала в распознанном тексте»
+    phones = mean([t['phones_score'] for t in read if t.get('phones_score') is not None])
+    pron = [x for x in (phones if phones is not None else letters, chars) if x is not None]
 
     # грамматика и лексика — из проверки LLM (review); нет ни одной проверки — навыков нет, пропуск — 0
     reviewed = [t for t in questions if t.get('review')]
@@ -194,13 +199,21 @@ def call_skills(turns, sounds):
 
 
 def call_sounds(turns):
-    """Казахские звуки по всем прочитанным вслух фразам: {буква: {total, ok}} в порядке алфавита."""
-    out = {}
+    """Казахские звуки по всем прочитанным вслух фразам: {буква: {total, ok[, score]}} в порядке алфавита.
+    score — средний балл звука 0…100 от фонемной модели (есть, только если она оценивала все фразы с буквой)."""
+    out, sums = {}, {}
     for t in turns:
         for letter, s in (t.get('letters') or {}).items():
             acc = out.setdefault(letter, {'total': 0, 'ok': 0})
             acc['total'] += s['total']
             acc['ok'] += s['ok']
+            if 'score' in s and sums.get(letter, 0) is not None:
+                sums[letter] = sums.get(letter, 0) + s['score'] * s['total']
+            else:
+                sums[letter] = None
+    for letter, total in sums.items():
+        if total is not None:
+            out[letter]['score'] = round(total / out[letter]['total'])
     return {k: out[k] for k in KZ_LETTERS if k in out}
 
 

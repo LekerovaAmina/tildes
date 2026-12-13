@@ -19,7 +19,7 @@ from rest_framework.test import APIClient
 
 from learning.models import AiAnswer, AuditLog, Lesson, Status, User
 
-from .models import CallAnswer, CallSession, Character, ScenarioStep, SpeakingScenario, VoiceConsent
+from .models import CallAnswer, CallReport, CallSession, Character, ScenarioStep, SpeakingScenario, UserDailyStats, VoiceConsent
 
 MEDIA = tempfile.mkdtemp(prefix='tildes-speaking-tests-')
 
@@ -157,6 +157,98 @@ class TeacherScenarioTests(SpeakingTestCase):
         self.assertEqual(api.get(self.url(999999)).status_code, 404)
 
 
+class TtsTests(SpeakingTestCase):
+    """Вопросы персонажа озвучиваются при сохранении сценария: задача в очередь → mp3 от воркера → ученику."""
+    MP3 = b'ID3\x03\x00fake mp3 frames'
+
+    def put(self, steps, **extra):
+        with self.captureOnCommitCallbacks(execute=True):
+            r = self.client_for(self.teacher).put(f'/api/panel/lessons/{self.lesson.pk}/scenario/',
+                                                 {'status': 'published', 'steps': steps, **extra}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def tts_tasks(self):
+        return [c.kwargs['kwargs'] for c in self.send.call_args_list if c.args[0] == 'ai.synthesize_step']
+
+    def result(self, step_id, text, status='done', **extra):
+        import base64
+        body = {'status': status, 'text': text, 'audio_b64': base64.b64encode(self.MP3).decode(), 'duration_s': 2.2,
+                'model': 'facebook/mms-tts-kaz', **extra}
+        return APIClient().post(f'/api/internal/tts-results/{step_id}/', body, format='json',
+                                HTTP_X_INTERNAL_KEY='internal-secret')
+
+    def test_questions_voiced_on_save(self):
+        d = self.put([{'type': 'read_aloud', 'text_kz': 'Сәлем!'}, {'type': 'question', 'text_kz': 'Қалайсыз?'}])
+        read, question = d['steps']
+        self.assertEqual(self.tts_tasks(), [{'step_id': question['id'], 'text': 'Қалайсыз?'}])  # только вопрос
+        self.assertEqual((read['tts_status'], question['tts_status']), ('', 'pending'))
+        self.assertIsNone(question['voice_url'])
+
+        # воркер прислал mp3 → ученик получает audio_url
+        self.assertEqual(APIClient().post(f'/api/internal/tts-results/{question["id"]}/', {}, format='json').status_code, 403)
+        r = self.result(question['id'], 'Қалайсыз?')
+        self.assertEqual(r.json(), {'accepted': True, 'tts_status': 'ready'})
+        step = ScenarioStep.objects.get(pk=question['id'])
+        self.assertEqual((step.tts_audio.mime_type, step.tts_audio.size_bytes), ('audio/mpeg', len(self.MP3)))
+        steps = self.client_for(self.student).get(f'/api/lessons/{self.lesson.pk}/scenario/').json()['steps']
+        self.assertIsNone(steps[0]['audio_url'])
+        self.assertTrue(steps[1]['audio_url'].endswith('.mp3'))
+        old_media = step.tts_audio_id
+
+        # то же сохранение — повторно не озвучивается; изменили текст — новая озвучка, старый звук ученику не идёт
+        self.send.reset_mock()
+        self.put([{'id': read['id'], 'type': 'read_aloud', 'text_kz': 'Сәлем!'},
+                  {'id': question['id'], 'type': 'question', 'text_kz': 'Қалайсыз?'}])
+        self.assertEqual(self.tts_tasks(), [])
+        d = self.put([{'id': question['id'], 'type': 'question', 'text_kz': 'Қалайсыз, досым?'}])
+        self.assertEqual(self.tts_tasks(), [{'step_id': question['id'], 'text': 'Қалайсыз, досым?'}])
+        self.assertIsNone(d['steps'][0]['voice_url'])
+        # запоздавший ответ на старый текст отбрасывается
+        self.assertEqual(self.result(question['id'], 'Қалайсыз?').json()['accepted'], False)
+        self.assertEqual(self.result(question['id'], 'Қалайсыз, досым?').json()['accepted'], True)
+        from learning.models import MediaFile
+        self.assertFalse(MediaFile.objects.filter(pk=old_media).exists())  # старая озвучка удалена
+        # шаг удалили — его озвучка тоже
+        new_path = ScenarioStep.objects.get(pk=question['id']).tts_audio.file.path
+        self.put([{'type': 'read_aloud', 'text_kz': 'Сау болыңыз!'}])
+        self.assertFalse(os.path.exists(new_path))
+
+    def test_failed_and_teacher_audio(self):
+        d = self.put([{'type': 'question', 'text_kz': 'Қалайсыз?'}])
+        sid = d['steps'][0]['id']
+        self.assertEqual(self.result(sid, 'Қалайсыз?', status='failed', error='нет модели').json()['tts_status'], 'failed')
+        self.send.reset_mock()
+        d = self.put([{'id': sid, 'type': 'question', 'text_kz': 'Қалайсыз?'}])  # неудачный — заказывается снова
+        self.assertEqual(len(self.tts_tasks()), 1)
+        # аудио учителя важнее синтеза: синтез не заказывается, ученик слышит запись учителя
+        from learning.models import MediaFile
+        media = MediaFile.objects.create(kind='audio', file=SimpleUploadedFile('t.mp3', self.MP3), mime_type='audio/mpeg')
+        self.send.reset_mock()
+        d = self.put([{'id': sid, 'type': 'question', 'text_kz': 'Қайдан келдіңіз?', 'audio_id': media.pk}])
+        self.assertEqual(self.tts_tasks(), [])
+        self.assertTrue(d['steps'][0]['voice_url'].endswith('.mp3'))
+        self.assertEqual(d['steps'][0]['tts_status'], '')
+
+    def test_queue_down_and_force(self):
+        self.send.side_effect = ConnectionError('redis down')
+        d = self.put([{'type': 'question', 'text_kz': 'Қалайсыз?'}])
+        self.assertEqual(ScenarioStep.objects.get(pk=d['steps'][0]['id']).tts_status, 'failed')
+        self.send.side_effect = None
+        self.result(d['steps'][0]['id'], 'Қалайсыз?')
+        self.send.reset_mock()
+        with self.captureOnCommitCallbacks(execute=True):
+            r = self.client_for(self.teacher).post(f'/api/panel/lessons/{self.lesson.pk}/scenario/tts/')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(len(self.tts_tasks()), 1)  # «озвучить заново» — даже готовые
+        out = io.StringIO()
+        call_command('synthesize_scenarios', stdout=out)
+        self.assertIn('1 из 1', out.getvalue())  # «в очереди» могла потеряться — команда заказывает снова
+        self.result(ScenarioStep.objects.get().pk, 'Қалайсыз?')
+        call_command('synthesize_scenarios', stdout=out)
+        self.assertIn('0 из 1', out.getvalue())  # готовые не трогает
+
+
 class LoadScenariosTests(SpeakingTestCase):
     def test_load_skip_and_force(self):
         out = io.StringIO()
@@ -168,6 +260,8 @@ class LoadScenariosTests(SpeakingTestCase):
         self.assertEqual(question.step_type, 'question')
         self.assertEqual(len(question.example_answers), 2)
         self.assertEqual(first.steps.get(sort_order=0).example_answers, [])
+        self.assertIn('озвучка заказана для', out.getvalue())
+        self.assertEqual(question.tts_status, 'pending')  # вопросы озвучиваются сразу при загрузке
 
         first.steps.filter(sort_order=4).delete()  # правка учителя
         call_command('load_scenarios', stdout=out)
@@ -238,6 +332,15 @@ class StudentCallTests(SpeakingTestCase):
         self.assertEqual((row['report_status'], row['answers'], row['total'], row['failed']), ('ready', 2, 2, 1))
         self.assertEqual(row['error'], 'В записи не слышно речи.')
         self.assertEqual(row['score'], 50)
+        self.assertIsNone(d['grammar'])  # ответ на вопрос не проверялся LLM
+
+        first.ai_answer.refresh_from_db()
+        result = first.ai_answer.result
+        result['review'] = {'grammar': 80, 'vocabulary': 90, 'corrected': 'x', 'errors': [], 'comment': '',
+                            'checker': {'provider': 'local', 'model': 'gemma3:4b', 'morph': True, 'dropped': 2}}
+        AiAnswer.objects.filter(pk=first.ai_answer_id).update(result=result)
+        g = self.api.get('/api/panel/ai/').json()['grammar']
+        self.assertEqual((g['checked'], g['local'], g['model'], g['morph'], g['dropped']), (1, 1, 'gemma3:4b', True, 2))
 
         CallAnswer.objects.filter(pk=first.pk).update(ai_answer=None)  # остался только непроверенный ответ
         AiAnswer.objects.filter(pk=first.ai_answer_id).update(status=AiAnswer.State.FAILED)
@@ -326,11 +429,42 @@ class StudentCallTests(SpeakingTestCase):
                           ('fluency', 80), ('answers', 50)])
         self.assertEqual(d['turns'][1]['review']['corrected'], 'Мен Алматыданмын.')
         self.assertNotIn('review', d['turns'][0])
+        self.assertNotIn('phones', d['turns'][0])  # фонемной модели не было — буквы по тексту
+        self.assertNotIn('score', d['sounds']['ң'])
         self.assertEqual(d['character']['name'], 'Әсем')
+
+        # готовый разбор → статистика дня: 2 ответа, 5 слов, темп (80 + 100) / 2, пауза ≥ 1,5 с одна
+        row = UserDailyStats.objects.get()
+        self.assertEqual((row.calls, row.answers, row.words, row.wpm_sum, row.wpm_n, row.long_pauses, row.score_sum),
+                         (1, 2, 6, 180, 2, 1, 95))
+        self.assertEqual(row.sounds, {'ң': {'total': 1, 'ok': 0}, 'ү': {'total': 1, 'ok': 1}})
+        self.assertEqual(row.fixes, {'letter:ң': 1, 'long_pause': 2})
+        self.assertEqual((row.grammar_errors, row.skills['grammar']), (1, [70, 1]))
 
         # после завершения ответы не принимаются; в списке звонков — оценка
         self.assertEqual(self.upload(call['id'], self.read).status_code, 409)
         self.assertEqual(self.api.get('/api/calls/', **self.dev).json()[0]['score'], 95)
+
+    def test_phone_scores_in_report(self):  # оценка каждого звука фонемной моделью → разбор и «Произношение»
+        call = self.start()
+        self.upload(call['id'], self.read)
+        self.api.post(f'/api/calls/{call["id"]}/finish/', **self.dev)
+        phone = lambda ipa, letter, word, w, pos, score: {'ipa': ipa, 'letter': letter, 'word': word, 'w': w,  # noqa: E731
+                                                          'pos': pos, 'score': score, 'heard_letter': None}
+        self.ai_result(CallAnswer.objects.get(), 'менің атым айгүл', 1.0, {
+            'letters': {'ң': {'total': 1, 'ok': 0, 'score': 20}, 'ү': {'total': 1, 'ok': 1, 'score': 90}},
+            'letter_errors': [{'letter': 'ң', 'got': 'н', 'word': 'менің', 'said': 'менің', 'score': 20}],
+            'phones': [phone('m', 'м', 'менің', 0, 0, 98), phone('ŋ', 'ң', 'менің', 0, 4, 20)],
+            'phones_score': 59, 'cer': 0.0, 'phoneme_model': {'model': 'x'}})
+        d = self.api.get(f'/api/calls/{call["id"]}/report/', **self.dev).json()
+        turn = d['turns'][0]
+        self.assertEqual([p['score'] for p in turn['phones']], [98, 20])
+        self.assertEqual(turn['phones_score'], 59)
+        self.assertEqual(turn['letter_errors'][0]['score'], 20)  # ASR написала «менің», но звук — ошибка
+        self.assertNotIn('phoneme_model', turn)
+        self.assertEqual(d['sounds'], {'ң': {'total': 1, 'ok': 0, 'score': 20}, 'ү': {'total': 1, 'ok': 1, 'score': 90}})
+        # произношение: средний балл звуков 59 и буквы без ошибок 100 → 80 (вместо «1 из 2 букв» = 50)
+        self.assertEqual(dict((k['key'], k['value']) for k in d['skills'])['pronunciation'], 80)
 
     def test_missed_step_and_ai_error(self):
         call = self.start()
@@ -389,6 +523,115 @@ class StudentCallTests(SpeakingTestCase):
         self.assertIsNotNone(answer.audio_deleted_at)
         self.assertFalse(os.path.exists(path))
         self.assertEqual(self.upload(call['id'], self.question).status_code, 403)
+
+
+class SpeakingProgressTests(SpeakingTestCase):
+    """Отчёт о прогрессе: темп по неделям, навыки по звонкам, слабые места."""
+
+    def call(self, days_ago, score, skills, wpm, sounds, hints=(), errors=(), status='ready'):
+        sc = SpeakingScenario.objects.filter(lesson=self.lesson).first() or self.make_scenario()
+        started = timezone.now() - timedelta(days=days_ago)
+        session = CallSession.objects.create(user=self.student, scenario=sc, status='finished', started_at=started)
+        turn = {'status': 'done', 'transcript': 'мен алматыдан келдім', 'hints': [{'code': c, 'kind': 'fix'} for c in hints],
+                'pace': {'wpm': wpm, 'pauses': 1, 'longest_pause_s': 2.0, 'speech_s': 3.0},
+                'review': {'errors': [{'wrong': w, 'right': r, 'why': 'потому что'} for w, r in errors]}}
+        report = CallReport.objects.create(session=session, status=status, score=score, turns=[turn, {'status': 'missed'}],
+                                           sounds=sounds, skills=[{'key': k, 'name': k, 'value': v} for k, v in skills.items()])
+        if status == 'ready':
+            from .stats import on_report_ready
+            on_report_ready(report)
+        return report
+
+    def test_report(self):
+        api = self.client_for(self.student)
+        empty = api.get('/api/progress/speaking/').json()
+        self.assertEqual(len(empty['weeks']), 8)
+        self.assertTrue(all(w['wpm'] is None and w['calls'] == 0 for w in empty['weeks']))
+        self.assertEqual((empty['calls'], empty['skills'], empty['weak']['sounds'], empty['weak']['skill']), ([], [], [], None))
+
+        # 3 недели назад — медленно, сейчас — быстрее; навыки растут; «қ» — 1 из 4
+        self.call(21, 60, {'fluency': 50, 'grammar': 60}, 60, {'қ': {'total': 2, 'ok': 0}}, ['long_pause'])
+        self.call(21, 64, {'fluency': 54, 'grammar': 62}, 70, {'қ': {'total': 2, 'ok': 1}, 'ү': {'total': 3, 'ok': 3}})
+        self.call(14, 70, {'fluency': 60, 'grammar': 64}, 80, {}, ['long_pause', 'tip_listen'])
+        self.call(1, 80, {'fluency': 70, 'grammar': 70}, 90, {'ң': {'total': 4, 'ok': 3}}, ['slow'],
+                  errors=[('алматыдан келдім', 'Алматыданмын')])
+        self.call(0, 84, {'fluency': 74, 'grammar': 80}, 100, {'қ': {'total': 2, 'ok': 1}}, ['long_pause'])
+        self.call(0, 90, {'fluency': 80, 'grammar': 90}, 110, {}, status='pending')  # не готов — не считается
+        self.call(400, 10, {'fluency': 10}, 20, {'қ': {'total': 9, 'ok': 0}})  # давно — вне отчёта
+
+        d = api.get('/api/progress/speaking/?weeks=4').json()
+        weeks = d['weeks']
+        self.assertEqual(len(weeks), 4)
+        self.assertEqual(sum(w['calls'] for w in weeks), 5)
+        wpm = [w['wpm'] for w in weeks if w['wpm']]
+        self.assertEqual(wpm[0], 65)  # неделя 3-недельной давности: (60 + 70) / 2
+        self.assertEqual(wpm[-1], 100 if weeks[-1]['calls'] == 1 else 95)  # сегодня понедельник — вчера в прошлой неделе
+        self.assertEqual(d['totals']['calls'], 5)
+        self.assertEqual(d['totals']['answers'], 5)
+
+        # навыки по звонкам: старый звонок 400 дней назад тоже в истории (последние 12), от старого к новому
+        self.assertEqual([c['score'] for c in d['calls']], [10, 60, 64, 70, 80, 84])
+        fluency = next(s for s in d['skills'] if s['key'] == 'fluency')
+        self.assertEqual((fluency['value'], fluency['change']), (round((60 + 70 + 74) / 3), round((60 + 70 + 74) / 3) - round((10 + 50 + 54) / 3)))
+        self.assertEqual(fluency['name'], 'Беглость')
+
+        weak = d['weak']
+        self.assertEqual([x['letter'] for x in weak['sounds']], ['қ', 'ң'])  # «ү» без ошибок, «қ» 2/6 за 30 дней
+        self.assertEqual(weak['sounds'][0], {'letter': 'қ', 'total': 6, 'ok': 2, 'rate': 33})
+        self.assertEqual(weak['fixes'][0], {'code': 'long_pause', 'title': 'Длинные паузы', 'count': 3})
+        self.assertNotIn('tip_listen', [f['code'] for f in weak['fixes']])
+        self.assertEqual(weak['grammar'][0]['right'], 'Алматыданмын')
+        self.assertEqual(weak['skill']['key'], 'fluency')
+
+        self.assertEqual(api.get('/api/progress/speaking/?weeks=0').status_code, 400)
+        self.assertEqual(api.get('/api/progress/speaking/?weeks=x').status_code, 400)
+        # чужая статистика не видна
+        other = User.objects.create_user('other2@b.kz', 'Qazaq-Til-2026')
+        self.assertEqual(self.client_for(other).get('/api/progress/speaking/').json()['calls'], [])
+
+    def test_rebuild_command(self):
+        self.call(2, 70, {'fluency': 60}, 80, {})
+        UserDailyStats.objects.all().delete()
+        UserDailyStats.objects.create(user=self.student, day=timezone.localdate() - timedelta(days=50), calls=3)  # мусор
+        out = io.StringIO()
+        call_command('rebuild_daily_stats', stdout=out)
+        self.assertIn('Дней пересчитано: 1', out.getvalue())
+        self.assertEqual(list(UserDailyStats.objects.values_list('calls', 'answers', 'missed')), [(1, 1, 1)])
+
+
+class ExportSoundRatingsTests(SpeakingTestCase):
+    def test_export_only_named_students_with_consent(self):
+        sc = self.make_scenario()
+        step = sc.steps.first()  # «Менің атым Айгүл.»
+        other = User.objects.create_user('other@b.kz', 'Qazaq-Til-2026')
+        VoiceConsent.objects.create(user=self.student, version='v1')
+        VoiceConsent.objects.create(user=other, version='v1')
+
+        def answer(user):
+            ai = AiAnswer.objects.create(user=user, kind='speech', expected_text=step.text_kz, status='done',
+                                         result={'phones': [{'w': 0, 'pos': 4, 'letter': 'ң', 'score': 31}]})
+            return CallAnswer.objects.create(session=CallSession.objects.create(user=user, scenario=sc), step=step,
+                                             step_type=step.step_type, prompt_kz=step.text_kz, audio=wav(),
+                                             duration_sec=1, ai_answer=ai)
+
+        mine, _ = answer(self.student), answer(other)
+        out_dir = tempfile.mkdtemp(prefix='tildes-ratings-')
+        self.addCleanup(shutil.rmtree, out_dir, True)
+        call_command('export_sound_ratings', '--user', 'kid@b.kz', '--out', out_dir, stdout=io.StringIO())
+        self.assertEqual(os.listdir(os.path.join(out_dir, 'audio')), [f'{mine.pk}.wav'])  # чужой ученик не выгружен
+        import csv
+        with open(os.path.join(out_dir, 'ratings.csv'), encoding='utf-8-sig') as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([(r['word'], r['letter'], r['model_score'], r['teacher_score']) for r in rows],
+                         [('менің', 'і', '', ''), ('менің', 'ң', '31', ''), ('айгүл', 'ү', '', '')])
+
+        VoiceConsent.objects.filter(user=self.student).update(revoked_at=timezone.now())
+        empty = tempfile.mkdtemp(prefix='tildes-ratings-')
+        self.addCleanup(shutil.rmtree, empty, True)
+        err = io.StringIO()
+        call_command('export_sound_ratings', '--user', 'kid@b.kz', '--out', empty, stdout=io.StringIO(), stderr=err)
+        self.assertIn('нет действующего согласия', err.getvalue())
+        self.assertEqual(os.listdir(os.path.join(empty, 'audio')), [])
 
 
 class PurgeAudioTests(SpeakingTestCase):

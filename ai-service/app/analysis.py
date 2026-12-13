@@ -2,9 +2,9 @@
 
 Всё здесь — чистые функции без моделей: на вход эталон, распознанный текст и участки речи из VAD.
 
-Буквы проверяются по распознанному тексту: если модель услышала «куаныш» вместо «қуаныш», значит
-«қ» прозвучало как «к». Это приближение — ASR сама иногда «исправляет» произношение, но для частых
-ошибок (қ→к, ғ→г, ң→н, ө→о, ұ/ү→у, і→и, ә→а, һ→х) работает.
+Казахские звуки оцениваются фонемной моделью (app/phonemes.py): балл каждого звука 0…100 и что прозвучало
+вместо него. Если её нет — по распознанному тексту: модель услышала «куаныш» вместо «қуаныш», значит «қ»
+прозвучало как «к» (грубее: ASR сама иногда «исправляет» произношение).
 """
 from .scoring import normalize
 
@@ -136,6 +136,38 @@ def _hint(code, text, kind='fix'):
     return {'code': code, 'kind': kind, 'text': text}
 
 
+def from_phones(assessed, words):
+    """Буквы и ошибки: звук — ошибка, если его балл ниже OK_SCORE ИЛИ буква не совпала в распознанном тексте.
+
+    Фонемная модель находит ошибки, которые ASR «исправила» в тексте, но порог у неё строгий (калибровка
+    ставит не больше ~10 % ложных тревог), поэтому явные замены в тексте (қуаныш → куаныш) тоже засчитываются.
+    → {буква: {total, ok, score}} и [{letter, got, word, said, score}], сначала худшие.
+    """
+    said = {w['ref']: w['hyp'] for w in words if w['op'] in ('ok', 'sub')}
+    kz = [p for p in assessed['phones'] if p['letter'] in KZ_LETTERS]
+    bad = {id(p): p.get('heard_letter') or '' for p in kz if p['score'] < OK_SCORE}
+    for e in check_letters(words)[1]:  # у ошибки по тексту нет позиции — первая такая буква в слове
+        for p in kz:
+            if p['word'] == e['word'] and p['letter'] == e['letter'] and (id(p) not in bad or not bad[id(p)]):
+                bad[id(p)] = e['got'] or bad.get(id(p), '')
+                break
+    letters = {}
+    for p in kz:
+        s = letters.setdefault(p['letter'], {'total': 0, 'ok': 0, 'scores': []})
+        s['total'] += 1
+        s['ok'] += id(p) not in bad
+        s['scores'].append(p['score'])
+    for s in letters.values():
+        s['score'] = round(sum(s['scores']) / len(s['scores']))
+        del s['scores']
+    errors = [{'letter': p['letter'], 'got': bad[id(p)], 'word': p['word'], 'said': said.get(p['word'], p['word']),
+               'score': p['score']} for p in kz if id(p) in bad]
+    return letters, sorted(errors, key=lambda e: e['score'])
+
+
+OK_SCORE = 50  # балл звука, с которого он «верный» (app/phonemes.OK_SCORE)
+
+
 def make_hints(task, words, letter_errors, letters, p, transcript, review=None):
     """HINTS подсказок. Что исправить — по очереди из групп «буквы», «слова», «темп и паузы», чтобы три
     подсказки не ушли на одну тему; потом что получилось; не хватило — общие советы."""
@@ -147,7 +179,8 @@ def make_hints(task, words, letter_errors, letters, p, transcript, review=None):
         for e in letter_errors:  # одна подсказка на букву, слово — первое, где ошиблись
             if e['letter'] not in seen:
                 seen.add(e['letter'])
-                sounds.append(_hint(f"letter:{e['letter']}", LETTER_TIPS[e['letter']].format(word=e['word'])))
+                heard = f"Вместо «{e['letter']}» прозвучало «{e['got']}». " if e.get('got') and e['got'] != e['letter'] else ''
+                sounds.append(_hint(f"letter:{e['letter']}", heard + LETTER_TIPS[e['letter']].format(word=e['word'])))
         missed = [w['ref'] for w in words if w['op'] == 'del']
         if missed:
             word_fixes.append(_hint('missed_words', f"Пропущено: «{'», «'.join(missed[:3])}». Прочитайте фразу целиком, не торопитесь."))
@@ -194,10 +227,15 @@ def make_hints(task, words, letter_errors, letters, p, transcript, review=None):
     return hints
 
 
-def analyze(task, reference, transcript, segments, duration_s, review=None):
-    """Полный разбор ответа → поля result для ядра."""
+def analyze(task, reference, transcript, segments, duration_s, review=None, phones=None):
+    """Полный разбор ответа → поля result для ядра. phones — оценка звуков (app/phonemes.assess) или None."""
     words = align_words(reference, transcript) if task == 'read_aloud' else []
-    letters, letter_errors = check_letters(words) if task == 'read_aloud' else ({}, [])
+    if task != 'read_aloud':
+        letters, letter_errors = {}, []
+    elif phones:
+        letters, letter_errors = from_phones(phones, words)
+    else:
+        letters, letter_errors = check_letters(words)
     p = pace(segments, duration_s, len(normalize(transcript).split()))
     out = {
         'task': task,
@@ -209,4 +247,10 @@ def analyze(task, reference, transcript, segments, duration_s, review=None):
     if task == 'read_aloud':
         out.update(words=words, letters=letters, letter_errors=letter_errors,
                    cer=char_error_rate(reference, transcript))
+        if phones:  # все звуки фразы с баллами — для разбора по словам и для калибровки учителем
+            out['phones'] = [{k: p[k] for k in ('ipa', 'letter', 'word', 'w', 'pos', 'score', 'heard_letter',
+                                                  'start', 'end') if k in p} for p in phones['phones']]
+            out['phones_score'] = round(sum(p['score'] for p in phones['phones']) / len(phones['phones']))
+            out['phoneme_model'] = {'model': phones['model'], 'calibrated': phones['calibrated'],
+                                    'calibration': phones['calibration']}
     return out

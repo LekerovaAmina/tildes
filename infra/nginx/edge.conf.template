@@ -1,0 +1,78 @@
+# edge-nginx: единственный, кто слушает 80/443 на VPS. HTTPS (Let's Encrypt) и маршрут по домену:
+#   ${PROD_DOMAIN}, www.${PROD_DOMAIN} → окружение prod (ветка main)
+#   ${TEST_DOMAIN}                    → окружение test (ветка develop)
+# Переменные ${…} подставляет образ nginx при старте (infra/env/edge.env); $host и т. п. остаются nginx-переменными.
+
+server_tokens off;
+# Docker DNS: адрес web окружения ищется при каждом запросе — edge стартует, даже если test сейчас выключен
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+# --- HTTP: проверка Let's Encrypt и перенаправление на HTTPS ---
+server {
+    listen 80;
+    server_name ${PROD_DOMAIN} www.${PROD_DOMAIN} ${TEST_DOMAIN};
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# Чужие домены и обращения по IP — закрываем соединение
+server {
+    listen 80 default_server;
+    listen 443 ssl default_server;
+    ssl_certificate /etc/letsencrypt/live/prod/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/prod/privkey.pem;
+    return 444;
+}
+
+# --- prod ---
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name www.${PROD_DOMAIN};
+    ssl_certificate /etc/letsencrypt/live/prod/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/prod/privkey.pem;
+    include /etc/nginx/snippets/ssl.conf;
+    return 301 https://${PROD_DOMAIN}$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${PROD_DOMAIN};
+    ssl_certificate /etc/letsencrypt/live/prod/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/prod/privkey.pem;
+    include /etc/nginx/snippets/ssl.conf;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    location / {
+        set $upstream http://tildes-prod-web:80;
+        proxy_pass $upstream;
+        include /etc/nginx/snippets/proxy.conf;
+    }
+}
+
+# --- test: не индексируется поисковиками ---
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${TEST_DOMAIN};
+    ssl_certificate /etc/letsencrypt/live/test/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/test/privkey.pem;
+    include /etc/nginx/snippets/ssl.conf;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+
+    # Закрыть test паролем: создайте infra/nginx/htpasswd (см. комментарий в docker-compose.edge.yml) и раскомментируйте
+    # auth_basic "Tildes test";
+    # auth_basic_user_file /etc/nginx/htpasswd;
+
+    location / {
+        set $upstream http://tildes-test-web:80;
+        proxy_pass $upstream;
+        include /etc/nginx/snippets/proxy.conf;
+    }
+}

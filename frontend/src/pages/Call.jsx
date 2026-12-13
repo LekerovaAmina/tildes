@@ -8,6 +8,7 @@ import { useAuth } from '../store/auth.jsx'
 import { CHARACTER, DEMO_REPORT, scenarioFor } from '../store/demo.js'
 import { callState, loadCalls, saveCall, saveCallScore } from '../store/path.js'
 import { LessonError, Player, useLessonFromRoute } from './Lesson.jsx'
+import { SpeakingProgress } from './Progress.jsx'
 
 // Figma «Ученик · Звонок с персонажем», «Разбор звонка», «Звонки».
 //
@@ -58,7 +59,69 @@ const demoSteps = (lesson) =>
   }).map((s, k) => ({ id: `demo-${k}`, type: s.type, kz: s.kz, ru: s.ru, maxSeconds: MAX_SECONDS }))
 
 const serverSteps = (scenario) =>
-  scenario.steps.map((s) => ({ id: s.id, type: s.type, kz: s.text_kz, ru: s.text_ru, maxSeconds: Math.min(s.max_seconds, MAX_SECONDS) }))
+  scenario.steps.map((s) => ({
+    id: s.id,
+    type: s.type,
+    kz: s.text_kz,
+    ru: s.text_ru,
+    maxSeconds: Math.min(s.max_seconds, MAX_SECONDS),
+    audio: s.audio_url, // голос персонажа: синтез при сохранении сценария или запись учителя; null — только текст
+  }))
+
+const SPEAK_MS = 1600 // реплика без голоса: персонаж «говорит» столько, потом можно отвечать
+const SLOW_RATE = 0.75
+
+/** Голос персонажа: один <audio> на звонок. play() → onEnd; браузер запретил автозапуск → onBlocked. */
+function useVoice() {
+  const ref = useRef(null)
+  const [playing, setPlaying] = useState(false)
+  const [slow, setSlow] = useState(false)
+  if (!ref.current && typeof Audio !== 'undefined') ref.current = new Audio()
+
+  const stop = useCallback(() => {
+    const a = ref.current
+    if (!a) return
+    a.onended = a.onerror = null
+    a.pause()
+    setPlaying(false)
+  }, [])
+
+  const play = useCallback(
+    (src, { onEnd, onBlocked } = {}) => {
+      const a = ref.current
+      if (!a || !src) return onBlocked?.()
+      stop()
+      if (a.src !== new URL(src, location.href).href) a.src = src
+      a.currentTime = 0
+      a.playbackRate = slow ? SLOW_RATE : 1
+      const done = () => {
+        a.onended = a.onerror = null
+        setPlaying(false)
+        onEnd?.()
+      }
+      a.onended = done
+      a.onerror = () => {
+        a.onended = a.onerror = null
+        setPlaying(false)
+        onBlocked?.()
+      }
+      setPlaying(true)
+      a.play().catch(() => {
+        // автозапуск запрещён (нет жеста пользователя) или файл не загрузился — покажем кнопку
+        a.onended = a.onerror = null
+        setPlaying(false)
+        onBlocked?.()
+      })
+    },
+    [slow, stop],
+  )
+
+  useEffect(() => () => ref.current?.pause(), [])
+  useEffect(() => {
+    if (ref.current) ref.current.playbackRate = slow ? SLOW_RATE : 1
+  }, [slow])
+  return { play, stop, playing, slow, setSlow }
+}
 
 /** Сценарий урока: { mode: 'loading' | 'server' | 'demo' | 'error', scenario, error, reload } */
 function useCallScenario(lessonId) {
@@ -223,6 +286,8 @@ export function CallPage() {
   const [uploads, setUploads] = useState({}) // stepId → sending | sent | error | skipped | kept
   const [finishing, setFinishing] = useState(false)
   const [finishError, setFinishError] = useState('')
+  const [voiceBlocked, setVoiceBlocked] = useState(false) // автозапуск голоса запрещён — нужна кнопка
+  const voice = useVoice()
 
   const recRef = useRef(null)
   const chunks = useRef([])
@@ -281,15 +346,29 @@ export function CallPage() {
     return () => clearInterval(t)
   }, [ready])
 
-  // персонаж «говорит» ~1.6 с, потом можно отвечать
+  // персонаж говорит: есть голос — проигрываем, отвечать можно после реплики; нет — ~1,6 с анимации
+  const src = q?.audio
   useEffect(() => {
     if (!ready) return
     setPhase('speaking')
     setAudioUrl(null)
+    setVoiceBlocked(false)
     blobRef.current = null
-    const t = setTimeout(() => setPhase('ready'), 1600)
-    return () => clearTimeout(t)
-  }, [i, ready])
+    if (!src) {
+      const t = setTimeout(() => setPhase('ready'), SPEAK_MS)
+      return () => clearTimeout(t)
+    }
+    const toReady = () => setPhase((p) => (p === 'speaking' ? 'ready' : p))
+    voice.play(src, {
+      onEnd: toReady,
+      onBlocked: () => {
+        setVoiceBlocked(true)
+        toReady()
+      },
+    })
+    return () => voice.stop()
+    // голос перезапускается только при смене шага (voice.play меняется вместе с «медленнее»)
+  }, [i, ready, src])
 
   // запись: счётчик и автостоп на пределе шага (сервер не примет запись длиннее)
   useEffect(() => {
@@ -325,7 +404,14 @@ export function CallPage() {
   }
   if (!ready) return <Spinner />
 
+  const replay = () => {
+    setVoiceBlocked(false)
+    voice.play(q.audio, { onBlocked: () => setVoiceBlocked(true) })
+  }
+
   const startRec = async () => {
+    voice.stop() // иначе голос персонажа попадёт в запись
+    if (phase === 'speaking') setPhase('ready')
     const mimeType = pickMimeType()
     if (!navigator.mediaDevices?.getUserMedia || mimeType === null) return setMic(micProblem('unsupported'))
     let stream
@@ -431,7 +517,7 @@ export function CallPage() {
   const last = i + 1 >= steps.length
   const sendLabel = server ? (last ? 'Отправить и завершить' : 'Отправить') : last ? 'Завершить' : 'Дальше'
   const statusLine =
-    phase === 'speaking' ? 'говорит…' : phase === 'rec' ? 'слушает вас…' : phase === 'recorded' ? 'ответ записан — прослушайте и отправьте' : character.note
+    phase === 'speaking' || voice.playing ? 'говорит…' : phase === 'rec' ? 'слушает вас…' : phase === 'recorded' ? 'ответ записан — прослушайте и отправьте' : character.note
 
   return (
     <Player
@@ -448,7 +534,7 @@ export function CallPage() {
     >
       <div className="call-wrap">
         <div className="call-card">
-          <Avatar character={character} speaking={phase === 'speaking'} />
+          <Avatar character={character} speaking={phase === 'speaking' || voice.playing} />
           <div style={{ textAlign: 'center' }}>
             <b className="t-h3">{character.name}</b>
             <div className="t-small muted">{statusLine}</div>
@@ -456,6 +542,27 @@ export function CallPage() {
           <div className="call-q">
             <Badge tone={q.type === 'read_aloud' ? 'blue' : 'violet'}>{q.type === 'read_aloud' ? 'Прочитайте вслух' : 'Ответьте на вопрос'}</Badge>
             <span className="t-h2">{q.kz}</span>
+            {q.audio && (
+              <div className="voice-ctrls">
+                <button
+                  className={`voice-btn ${voiceBlocked ? 'attention' : ''}`}
+                  onClick={voice.playing ? voice.stop : replay}
+                  disabled={phase === 'rec'}
+                  aria-label={voice.playing ? 'Остановить реплику' : 'Прослушать реплику'}
+                >
+                  <Icon name={voice.playing ? 'pause' : 'volume'} size={16} />
+                  {voice.playing ? 'Стоп' : voiceBlocked ? 'Нажмите, чтобы услышать вопрос' : 'Прослушать ещё раз'}
+                </button>
+                <button
+                  className={`voice-btn ${voice.slow ? 'on' : ''}`}
+                  onClick={() => voice.setSlow((v) => !v)}
+                  aria-pressed={voice.slow}
+                  title="Воспроизводить медленнее"
+                >
+                  Медленнее
+                </button>
+              </div>
+            )}
             {q.ru &&
               (showRu ? (
                 <span className="muted">{q.ru}</span>
@@ -499,7 +606,11 @@ export function CallPage() {
                 Стоп
               </button>
             ) : (
-              <button className="round-btn big" onClick={startRec} disabled={phase === 'speaking' || finishing || mic?.kind === 'unsupported'}>
+              <button
+                className="round-btn big"
+                onClick={startRec}
+                disabled={(phase === 'speaking' && !q.audio) || finishing || mic?.kind === 'unsupported'}
+              >
                 <span>
                   <Icon name={phase === 'recorded' ? 'repeat' : 'mic'} size={30} />
                 </span>
@@ -793,7 +904,11 @@ function ServerReport({ lesson, callId }) {
                     <span
                       key={letter}
                       className={`sound-chip ${state}`}
-                      title={s ? `верно ${s.ok} из ${s.total}` : 'в этом звонке не встречался'}
+                      title={
+                        s
+                          ? `верно ${s.ok} из ${s.total}${s.score != null ? ` · в среднем ${s.score} из 100` : ''}`
+                          : 'в этом звонке не встречался'
+                      }
                     >
                       {letter}
                       {state !== 'none' && <Icon name={state === 'ok' ? 'check' : 'x'} size={14} />}
@@ -931,17 +1046,54 @@ function Turn({ turn: t, character }) {
           {t.status === 'done' && t.letter_errors?.length > 0 && (
             <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
               {t.letter_errors.map((e, k) => (
-                <span key={k} className="letter-err" title={`в слове «${e.word}» прозвучало «${e.said}»`}>
-                  <b>{e.letter}</b> → {e.got || '—'} <span className="muted">· {e.word}</span>
+                <span
+                  key={k}
+                  className="letter-err"
+                  title={`в слове «${e.word}» ${e.score != null ? `звук «${e.letter}» на ${e.score} из 100` : `прозвучало «${e.said}»`}`}
+                >
+                  <b>{e.letter}</b> → {e.got || (e.score != null ? 'неточно' : '—')} <span className="muted">· {e.word}</span>
                 </span>
               ))}
             </div>
           )}
+          {t.status === 'done' && t.phones?.length > 0 && <PhoneLine phones={t.phones} />}
           {isFailed(t) && <div className="turn-fix turn-failed t-small">{t.error || 'Ответ не удалось проверить.'}</div>}
         </div>
       </div>
 
       {t.status !== 'pending' && !isFailed(t) && <HowToSay turn={t} fix={fix} perfect={perfect} />}
+    </div>
+  )
+}
+
+/** Эталон по звукам: каждая буква окрашена по баллу фонемной модели (красный < 50, жёлтый < 80) */
+function PhoneLine({ phones }) {
+  const words = []
+  for (const p of phones) {
+    const w = (words[p.w] ||= { word: p.word, at: {} })
+    const prev = w.at[p.pos]
+    w.at[p.pos] = prev == null ? p : prev.score <= p.score ? prev : p // у буквы «у» два звука — худший
+  }
+  return (
+    <div className="phone-line" aria-label="Оценка каждого звука">
+      {words.filter(Boolean).map((w, i) => (
+        <span key={i} className="phone-word">
+          {[...w.word].map((ch, k) => {
+            const p = w.at[k]
+            const tone = !p ? '' : p.score < 50 ? 'bad' : p.score < 80 ? 'mid' : ''
+            return (
+              <span
+                key={k}
+                className={`phone ${tone}`}
+                title={p ? `«${ch}»: ${p.score} из 100${p.heard_letter ? ` · похоже на «${p.heard_letter}»` : ''}` : undefined}
+              >
+                {ch}
+              </span>
+            )
+          })}
+        </span>
+      ))}
+      <span className="t-small muted phone-legend">звуки: красным — ошибка, жёлтым — неточно</span>
     </div>
   )
 }
@@ -1187,6 +1339,8 @@ export function CallsPage() {
       <div className="content">
         <div className="grow">
           {offline && <DemoNote>Нет связи с сервером — показана история из этого браузера.</DemoNote>}
+          {!offline && <SpeakingProgress />}
+          {!offline && calls?.length > 0 && <h2 className="t-h2">История звонков</h2>}
           {calls === null ? (
             <Spinner />
           ) : calls.length === 0 ? (

@@ -49,6 +49,7 @@ urlpatterns = [
     path('modules/<int:pk>/', views.module_detail),
     path('modules/<int:pk>/quiz/', views.quiz_submit),
     path('cards/review/', views.cards_review),
+    path('cards/review/summary/', views.cards_review_summary),
     path('cards/answer/', views.cards_answer),
     path('cards/complete/', views.cards_complete),
     path('topics/read/', views.topic_read),

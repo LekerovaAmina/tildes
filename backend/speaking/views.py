@@ -1,4 +1,5 @@
-"""API ученика: согласие на запись голоса, сценарий урока, звонок, ответы, завершение, разбор.
+"""API ученика: согласие на запись голоса, сценарий урока, звонок, ответы, завершение, разбор,
+отчёт о прогрессе речи (speaking/stats.py).
 
 Пользователь — как во всём API: Authorization: Token <key> или X-Device-Id (learning/views.get_user).
 Записывать голос можно только с действующим согласием (voice_consents), иначе 403 code=consent_required.
@@ -6,7 +7,7 @@
 from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, parser_classes
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -16,7 +17,7 @@ from rest_framework.response import Response
 from learning.models import Status
 from learning.views import DEVICE_ID, NOT_FOUND, USER_ERRORS, get_user
 
-from . import services
+from . import services, stats
 from . import serializers as s
 from .models import CallSession, SpeakingScenario, VoiceConsent
 
@@ -32,7 +33,7 @@ def require_consent(user):
 
 def published_scenario(lesson_id):
     scenario = (SpeakingScenario.objects.select_related('character__avatar', 'lesson')
-                .prefetch_related('steps__audio')
+                .prefetch_related('steps__audio', 'steps__tts_audio')
                 .filter(lesson_id=lesson_id, status=Status.PUBLISHED, lesson__status=Status.PUBLISHED).first())
     if scenario is None or not scenario.steps.all():
         raise NotFound('У урока нет звонка')
@@ -41,7 +42,7 @@ def published_scenario(lesson_id):
 
 def own_call(request, pk):
     return get_object_or_404(
-        CallSession.objects.select_related('scenario__character__avatar').prefetch_related('scenario__steps', 'answers'),
+        CallSession.objects.select_related('scenario__character__avatar').prefetch_related('scenario__steps__audio', 'scenario__steps__tts_audio', 'answers'),
         pk=pk, user=get_user(request))
 
 
@@ -157,3 +158,19 @@ def call_report(request, pk):
     report = services.build_report(call)
     code = status.HTTP_200_OK if report.status == report.State.READY else status.HTTP_202_ACCEPTED
     return Response(s.CallReportSerializer(report).data, status=code)
+
+
+@extend_schema(tags=['speaking'], summary='Прогресс речи: темп по неделям, навыки по звонкам, слабые места',
+               description='Из user_daily_stats (собирается, когда готов разбор звонка) и готовых разборов. '
+                           'weeks — сколько последних недель (1…26, по умолчанию 8); неделя начинается в понедельник.',
+               parameters=[DEVICE_ID, OpenApiParameter('weeks', int, description='недель в графике темпа')],
+               responses={200: s.SpeakingProgressSerializer, **USER_ERRORS})
+@api_view(['GET'])
+def speaking_progress(request):
+    try:
+        weeks = int(request.query_params.get('weeks', stats.WEEKS))
+    except ValueError:
+        raise ValidationError({'weeks': 'Целое число недель'})
+    if not 1 <= weeks <= stats.MAX_WEEKS:
+        raise ValidationError({'weeks': f'От 1 до {stats.MAX_WEEKS}'})
+    return Response(s.SpeakingProgressSerializer(stats.speaking_report(get_user(request), weeks)).data)

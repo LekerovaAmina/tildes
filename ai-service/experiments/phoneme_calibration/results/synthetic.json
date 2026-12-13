@@ -1,0 +1,85 @@
+{
+ "data": "synthetic.jsonl",
+ "raters": [
+  "синтетика MMS-TTS"
+ ],
+ "skip_letters": "і",
+ "max_false_alarm": 0.1,
+ "records": 78,
+ "rated_sounds": 201,
+ "errors_rated": 31,
+ "model": "facebook/wav2vec2-xlsr-53-espeak-cv-ft",
+ "calibration": {
+  "a": 0.2598,
+  "b": 1.5981,
+  "per_phone": {}
+ },
+ "without_calibration": {
+  "auc": 0.729,
+  "accuracy": 0.373,
+  "spearman": 0.257,
+  "n": 201,
+  "error_recall": 0.968,
+  "false_alarm": 0.735
+ },
+ "calibrated_in_sample": {
+  "auc": 0.723,
+  "accuracy": 0.801,
+  "spearman": 0.223,
+  "n": 201,
+  "error_recall": 0.194,
+  "false_alarm": 0.088
+ },
+ "calibrated_cross_validated": {
+  "auc": 0.721,
+  "accuracy": 0.796,
+  "spearman": 0.207,
+  "n": 201,
+  "error_recall": 0.194,
+  "false_alarm": 0.094
+ },
+ "by_letter": {
+  "ғ": {
+   "n": 36,
+   "errors": 5,
+   "auc": 0.552,
+   "accuracy": 0.778
+  },
+  "қ": {
+   "n": 51,
+   "errors": 10,
+   "auc": 0.794,
+   "accuracy": 0.843
+  },
+  "ң": {
+   "n": 40,
+   "errors": 5,
+   "auc": 0.777,
+   "accuracy": 0.8
+  },
+  "ү": {
+   "n": 23,
+   "errors": 5,
+   "auc": 0.694,
+   "accuracy": 0.696
+  },
+  "ұ": {
+   "n": 19,
+   "errors": 2,
+   "auc": 0.529,
+   "accuracy": 0.684
+  },
+  "ә": {
+   "n": 12,
+   "errors": 1,
+   "auc": 1.0,
+   "accuracy": 1.0
+  },
+  "ө": {
+   "n": 20,
+   "errors": 3,
+   "auc": 1.0,
+   "accuracy": 0.85
+  }
+ }
+}

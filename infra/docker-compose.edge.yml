@@ -1,0 +1,48 @@
+# edge-nginx + Let's Encrypt: один на VPS, принимает 80/443 и раздаёт запросы окружениям по домену.
+# Домены и email — в infra/env/edge.env (шаблон edge.env.example). Команды — infra/tildes.sh edge …
+#
+# Первый запуск (сертификатов ещё нет): bash infra/tildes.sh edge init — выпускает сертификаты и стартует nginx.
+# Продление — сервис certbot проверяет каждые 12 ч, nginx перечитывает сертификаты каждые 6 ч.
+# Пароль на test: docker run --rm httpd:2.4-alpine htpasswd -nbB <логин> <пароль> > infra/nginx/htpasswd,
+#   раскомментировать auth_basic в nginx/edge.conf.template и строку с htpasswd ниже, затем bash infra/tildes.sh edge up
+name: tildes-edge
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+    command: ["/bin/sh", "-c", "while :; do sleep 6h; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+    env_file: env/edge.env
+    environment:
+      NGINX_ENVSUBST_FILTER: "_DOMAIN$$"  # подставлять только PROD_DOMAIN/TEST_DOMAIN
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/edge.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/proxy.conf:/etc/nginx/snippets/proxy.conf:ro
+      - ./nginx/ssl.conf:/etc/nginx/snippets/ssl.conf:ro
+      # - ./nginx/htpasswd:/etc/nginx/htpasswd:ro
+      - letsencrypt:/etc/letsencrypt:ro
+      - acme:/var/www/certbot:ro
+    networks: [edge]
+
+  certbot:
+    image: certbot/certbot:latest
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"]
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - acme:/var/www/certbot
+
+networks:
+  edge:
+    name: tildes-edge
+    external: true
+
+volumes:
+  letsencrypt:
+  acme:

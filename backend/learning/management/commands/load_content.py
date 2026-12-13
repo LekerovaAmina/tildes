@@ -15,6 +15,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
+from learning.dictionary import find_or_create
 from learning.models import (
     GrammarExample,
     GrammarRule,
@@ -28,7 +29,8 @@ from learning.models import (
     QuizQuestion,
     Status,
     Text,
-    Word,
+    DictionaryWord,
+    LessonWord,
 )
 
 DEFAULT_FILE = Path(__file__).resolve().parents[2] / 'data' / 'content.json'
@@ -52,6 +54,22 @@ def sync_ordered(model, parent_field, parent, items):
         objs.append(obj)
     model.objects.filter(**{parent_field: parent, 'sort_order__gte': len(items)}).delete()
     return objs
+
+
+def sync_words(lesson, items):
+    """Слова урока из словаря. Слово остаётся той же записью словаря и той же карточкой урока при перезагрузке,
+    даже если сменило место в списке — прогресс учеников не теряется."""
+    links = {l.word_id: l for l in LessonWord.objects.filter(lesson=lesson)}
+    keep = []
+    for i, w in enumerate(items):
+        word = find_or_create(w['kz'], w['ru'])
+        if word.id in keep:
+            continue
+        link = links.get(word.id) or LessonWord(lesson=lesson, word=word)
+        link.sort_order, link.status = len(keep), PUBLISHED
+        link.save()
+        keep.append(word.id)
+    LessonWord.objects.filter(lesson=lesson).exclude(word_id__in=keep).delete()
 
 
 class Command(BaseCommand):
@@ -109,9 +127,7 @@ class Command(BaseCommand):
                 LessonBlock.objects.update_or_create(lesson=main, block_type=block, defaults={'sort_order': j})
 
             # Слова
-            sync_ordered(Word, 'lesson', main, [
-                {'kz': w['kz'], 'ru': w['ru'], 'status': PUBLISHED} for w in m['words']
-            ])
+            sync_words(main, m['words'])
 
             # Текст: абзацы → body через пустую строку
             text = m['text']
@@ -151,6 +167,6 @@ class Command(BaseCommand):
         if opts['verbosity'] > 0:
             self.stdout.write(self.style.SUCCESS(
                 f'Загружено: уровней {Level.objects.count()}, модулей {Module.objects.count()}, '
-                f'уроков {Lesson.objects.count()}, слов {Word.objects.count()}, '
+                f'уроков {Lesson.objects.count()}, слов {DictionaryWord.objects.count()}, '
                 f'вопросов {QuizQuestion.objects.count()}'
             ))

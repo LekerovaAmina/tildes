@@ -5,7 +5,7 @@ import Icon from '../components/Icon.jsx'
 import { Button, Spinner } from '../components/ui.jsx'
 import { useContent } from '../store/content.jsx'
 import { POINTS, useProgress } from '../store/progress.jsx'
-import { isHard, reinsert, shuffle } from '../store/srs.js'
+import { dueLabel, isHard, reinsert, shuffle, wordsPlural } from '../store/srs.js'
 import { Player } from './Lesson.jsx'
 
 // Figma «Ученик · Карточки»: шаг «Карточки» урока (LessonStep.jsx) и режим «Повторение».
@@ -23,6 +23,7 @@ export function CardSession({ module = null, lesson = null, stepId = null, onDon
   const [loadError, setLoadError] = useState(false)
   const [flipped, setFlipped] = useState(false)
   const [bonus, setBonus] = useState(null)
+  const [summary, setSummary] = useState(null) // «Повторение»: сколько слов ждёт и когда следующие (SM-2)
 
   useEffect(() => {
     if (!review) return
@@ -30,6 +31,7 @@ export function CardSession({ module = null, lesson = null, stepId = null, onDon
       .reviewDeck()
       .then((deck) => setSession(newSession(deck.map((w) => ({ id: w.id, kz: w.kz, ru: w.ru, moduleId: w.module_id })))))
       .catch(() => setLoadError(true))
+    api.reviewSummary().then(setSummary).catch(() => {})
   }, [review])
 
   const current = session?.queue[0]
@@ -61,6 +63,8 @@ export function CardSession({ module = null, lesson = null, stepId = null, onDon
     completeCardTopic(module ? module.id : null)
       .then((res) => setBonus(res.gained))
       .catch(() => setBonus(0))
+    // ответы уходят на сервер по одному — сводку берём чуть позже, когда последний уже записан
+    if (review) setTimeout(() => api.reviewSummary().then(setSummary).catch(() => {}), 600)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase])
 
@@ -80,12 +84,19 @@ export function CardSession({ module = null, lesson = null, stepId = null, onDon
   const title = review ? 'Повторение слов' : 'Карточки: тренировка'
 
   if (loadError || (session && session.total === 0)) {
+    const scheduled = summary?.total > 0
     return (
       <Player lesson={lesson} stepId={stepId} title={title} sub=" ">
         <div className="ui-card result-card">
-          <div style={{ fontSize: 48 }}>🃏</div>
-          <h1 className="t-h1">{loadError ? 'Не удалось собрать колоду' : 'Пока нечего повторять'}</h1>
-          <p className="muted">{loadError ? 'Нет связи с сервером. Попробуйте позже.' : 'Пройдите шаг «Карточки» в любом уроке — слова появятся здесь.'}</p>
+          <div style={{ fontSize: 48 }}>{scheduled ? '✅' : '🃏'}</div>
+          <h1 className="t-h1">{loadError ? 'Не удалось собрать колоду' : scheduled ? 'На сегодня всё повторено' : 'Пока нечего повторять'}</h1>
+          <p className="muted">
+            {loadError
+              ? 'Нет связи с сервером. Попробуйте позже.'
+              : scheduled && summary.next_due_at
+                ? `Следующее повторение — ${dueLabel(summary.next_due_at)}: ${summary.next_count} ${wordsPlural(summary.next_count)}. Слова возвращаются тогда, когда их пора вспомнить.`
+                : 'Пройдите шаг «Карточки» в любом уроке — слова появятся здесь.'}
+          </p>
           <Button size="l" to="/home">
             К карте уровня
           </Button>
@@ -118,7 +129,7 @@ export function CardSession({ module = null, lesson = null, stepId = null, onDon
           </div>
           {session.againList.length > 0 && (
             <div className="col" style={{ gap: 8, alignItems: 'center' }}>
-              <span className="t-small muted">Эти слова попадутся чаще в повторении:</span>
+              <span className="t-small muted">Эти слова вернутся в «Повторение» завтра:</span>
               <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
                 {session.againList.map((w) => (
                   <span key={w.id} className="chip">
@@ -127,6 +138,15 @@ export function CardSession({ module = null, lesson = null, stepId = null, onDon
                 ))}
               </div>
             </div>
+          )}
+          {review && summary && (
+            <p className="t-small muted">
+              {summary.due > 0
+                ? `Ещё к повторению сегодня: ${summary.due} ${wordsPlural(summary.due)}`
+                : summary.next_due_at
+                  ? `Следующее повторение — ${dueLabel(summary.next_due_at)}: ${summary.next_count} ${wordsPlural(summary.next_count)}`
+                  : ''}
+            </p>
           )}
           {doneError && <p className="error-text">{doneError}</p>}
           <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -139,9 +159,11 @@ export function CardSession({ module = null, lesson = null, stepId = null, onDon
                 <Button size="l" to="/home">
                   К карте
                 </Button>
-                <Button kind="secondary" size="l" icon="repeat" onClick={() => navigate('/review', { state: { again: Date.now() } })}>
-                  Ещё раз
-                </Button>
+                {(!review || summary?.due > 0) && (
+                  <Button kind="secondary" size="l" icon="repeat" onClick={() => navigate('/review', { state: { again: Date.now() } })}>
+                    {review ? 'Дальше' : 'Ещё раз'}
+                  </Button>
+                )}
               </>
             )}
           </div>

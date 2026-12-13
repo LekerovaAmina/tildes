@@ -36,7 +36,7 @@ from .models import (
     Status,
     Text,
     UserStepProgress,
-    Word,
+    LessonWord,
 )
 from .serializers import (
     GrammarSerializer,
@@ -170,7 +170,7 @@ class LessonContext:
 def lesson_content(lesson, staff):
     """Материал урока. Ученику — только опубликованное; правильные ответы теста не отдаём."""
     pub = (lambda qs: qs) if staff else (lambda qs: qs.filter(status=PUBLISHED))
-    words = pub(Word.objects.filter(lesson=lesson)).order_by('sort_order', 'id')
+    words = pub(LessonWord.objects.filter(lesson=lesson)).select_related('word').order_by('sort_order', 'id')
     rule = pub(GrammarRule.objects.filter(lesson=lesson)).order_by('sort_order', 'id') \
         .prefetch_related('table_rows', 'examples').first()
     text = pub(Text.objects.filter(lesson=lesson)).order_by('id').first()

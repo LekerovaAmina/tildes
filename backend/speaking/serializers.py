@@ -35,7 +35,9 @@ class StudentStepSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(serializers.URLField(allow_null=True))
     def get_audio_url(self, obj):
-        return obj.audio.file.url if obj.audio_id and obj.audio.file else None
+        """Голос персонажа: аудио учителя или синтез (speaking/tts.py); нет — null, реплика только текстом."""
+        voice = obj.voice
+        return voice.file.url if voice else None
 
 
 class StudentScenarioSerializer(serializers.ModelSerializer):
@@ -140,6 +142,7 @@ class WordOpSerializer(serializers.Serializer):
 class LetterStatSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     ok = serializers.IntegerField()
+    score = serializers.IntegerField(required=False, help_text='средний балл звука 0…100 (фонемная модель)')
 
 
 class LetterErrorSerializer(serializers.Serializer):
@@ -147,12 +150,37 @@ class LetterErrorSerializer(serializers.Serializer):
     got = serializers.CharField(help_text='что прозвучало вместо буквы; пусто — пропущена')
     word = serializers.CharField()
     said = serializers.CharField()
+    score = serializers.IntegerField(required=False, help_text='балл звука 0…100 (фонемная модель)')
+
+
+class PhoneSerializer(serializers.Serializer):
+    ipa = serializers.CharField(help_text='ожидаемый звук, МФА')
+    letter = serializers.CharField(help_text='буква эталона')
+    word = serializers.CharField()
+    w = serializers.IntegerField(help_text='номер слова в эталоне без пунктуации')
+    pos = serializers.IntegerField(help_text='номер буквы в слове')
+    score = serializers.IntegerField(help_text='0…100: насколько звук похож на правильный')
+    heard_letter = serializers.CharField(allow_null=True, required=False, help_text='что прозвучало вместо него')
+    start = serializers.FloatField(required=False, help_text='секунды от начала речи')
+    end = serializers.FloatField(required=False)
 
 
 class ReviewErrorSerializer(serializers.Serializer):
     wrong = serializers.CharField(help_text='фрагмент ответа ученика')
     right = serializers.CharField(help_text='как правильно')
     why = serializers.CharField(help_text='объяснение по-русски')
+    verified = serializers.BooleanField(allow_null=True, required=False,
+                                        help_text='исправление проверено apertium-kaz; null — морфология недоступна')
+
+
+class ReviewCheckerSerializer(serializers.Serializer):
+    provider = serializers.CharField(help_text='local — модель на сервере Tildes, proxy — внешний прокси')
+    model = serializers.CharField()
+    morph = serializers.BooleanField(help_text='исправления проверены apertium-kaz')
+    dropped = serializers.IntegerField(help_text='сколько исправлений модели отброшено проверкой')
+    unknown_in_answer = serializers.ListField(child=serializers.CharField(),
+                                              help_text='слова ответа, которых нет в словаре apertium-kaz')
+    seconds = serializers.FloatField()
 
 
 class ReviewSerializer(serializers.Serializer):
@@ -161,6 +189,7 @@ class ReviewSerializer(serializers.Serializer):
     corrected = serializers.CharField(help_text='как сказать правильно и естественно')
     errors = ReviewErrorSerializer(many=True)
     comment = serializers.CharField()
+    checker = ReviewCheckerSerializer(required=False, help_text='кто проверял: модель и морфология')
 
 
 class TurnSerializer(serializers.Serializer):
@@ -182,6 +211,8 @@ class TurnSerializer(serializers.Serializer):
                                     help_text='read_aloud: казахские буквы эталона {буква: {total, ok}}')
     letter_errors = LetterErrorSerializer(many=True, required=False)
     cer = serializers.FloatField(required=False, help_text='read_aloud: доля ошибок по буквам')
+    phones = PhoneSerializer(many=True, required=False, help_text='read_aloud: оценка каждого звука эталона')
+    phones_score = serializers.IntegerField(required=False, help_text='read_aloud: средний балл звуков 0…100')
     review = ReviewSerializer(required=False, help_text='question: грамматика и лексика по проверке LLM')
 
 
@@ -226,10 +257,15 @@ class PanelStepSerializer(serializers.ModelSerializer):
         help_text='для question: примеры хороших ответов (до 5), ученик видит их в разборе')
     max_seconds = serializers.IntegerField(required=False, default=60, min_value=5, max_value=60)
     audio_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+    tts_status = serializers.CharField(read_only=True, help_text='озвучка: "" — не нужна, pending | ready | failed')
+    tts_error = serializers.CharField(read_only=True)
+    voice_url = serializers.URLField(read_only=True, allow_null=True,
+                                     help_text='что услышит ученик: аудио учителя или готовый синтез')
 
     class Meta:
         model = ScenarioStep
-        fields = ['id', 'type', 'text_kz', 'text_ru', 'expected_text', 'example_answers', 'max_seconds', 'audio_id']
+        fields = ['id', 'type', 'text_kz', 'text_ru', 'expected_text', 'example_answers', 'max_seconds', 'audio_id',
+                  'tts_status', 'tts_error', 'voice_url']
 
 
 class PanelScenarioSerializer(serializers.Serializer):
@@ -285,11 +321,97 @@ class PanelAiCallSerializer(serializers.Serializer):
     error = serializers.CharField(help_text='причина первого непроверенного ответа')
 
 
+class PanelAiGrammarSerializer(serializers.Serializer):
+    checked = serializers.IntegerField(help_text='ответов на вопросы проверено LLM сегодня')
+    local = serializers.IntegerField(help_text='из них локальной моделью на сервере Tildes')
+    model = serializers.CharField(allow_null=True, help_text='последняя модель')
+    morph = serializers.BooleanField(help_text='исправления проверялись apertium-kaz')
+    dropped = serializers.IntegerField(help_text='исправлений модели отброшено apertium-kaz')
+
+
 class PanelAiQueueSerializer(serializers.Serializer):
     pending = serializers.IntegerField(help_text='ответов в очереди сейчас')
     done_today = serializers.IntegerField()
     failed_today = serializers.IntegerField()
     avg_score_today = serializers.IntegerField(allow_null=True, help_text='средняя оценка звонков за сегодня')
     avg_check_s = serializers.FloatField(allow_null=True, help_text='среднее время проверки ответа, с')
+    grammar = PanelAiGrammarSerializer(allow_null=True, help_text='проверка грамматики за сегодня; null — проверок не было')
     stuck = serializers.IntegerField(help_text='в очереди дольше 5 минут — воркер не запущен или не может отдать результат')
     calls = PanelAiCallSerializer(many=True, help_text='последние звонки')
+
+
+# ---------------------------------------------------------------- прогресс речи (speaking/stats.py)
+
+class ProgressWeekSerializer(serializers.Serializer):
+    week_start = serializers.DateField(help_text='понедельник недели')
+    calls = serializers.IntegerField()
+    answers = serializers.IntegerField(help_text='проверенных ответов')
+    wpm = serializers.IntegerField(allow_null=True, help_text='средний темп, слов в минуту; null — не говорил')
+    speech_min = serializers.FloatField(help_text='минут речи')
+    long_pauses_per_10 = serializers.FloatField(allow_null=True, help_text='пауз ≥ 1,5 с на 10 ответов')
+    score = serializers.IntegerField(allow_null=True, help_text='средняя оценка звонков')
+
+
+class ProgressCallSerializer(serializers.Serializer):
+    call_id = serializers.UUIDField()
+    lesson_id = serializers.IntegerField()
+    title = serializers.CharField()
+    date = serializers.DateTimeField()
+    score = serializers.IntegerField(allow_null=True)
+    skills = serializers.DictField(child=serializers.IntegerField(), help_text='{навык: 0…100}')
+
+
+class ProgressSkillSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    name = serializers.CharField()
+    value = serializers.IntegerField(help_text='среднее за последние 3 звонка')
+    change = serializers.IntegerField(allow_null=True, help_text='к 3 предыдущим; null — звонков мало')
+    calls = serializers.IntegerField()
+
+
+class WeakSoundSerializer(serializers.Serializer):
+    letter = serializers.CharField()
+    total = serializers.IntegerField()
+    ok = serializers.IntegerField()
+    rate = serializers.IntegerField(help_text='% верных')
+
+
+class WeakFixSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    title = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class WeakGrammarSerializer(serializers.Serializer):
+    wrong = serializers.CharField()
+    right = serializers.CharField()
+    why = serializers.CharField()
+    date = serializers.DateTimeField()
+
+
+class WeakSkillSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    name = serializers.CharField()
+    value = serializers.IntegerField()
+
+
+class WeakSpotsSerializer(serializers.Serializer):
+    sounds = WeakSoundSerializer(many=True, help_text='звуки с наименьшей долей верных за 30 дней')
+    fixes = WeakFixSerializer(many=True, help_text='частые подсказки «что исправить» за 30 дней')
+    grammar = WeakGrammarSerializer(many=True, help_text='последние грамматические ошибки')
+    skill = WeakSkillSerializer(allow_null=True, help_text='самый слабый навык')
+
+
+class ProgressTotalsSerializer(serializers.Serializer):
+    calls = serializers.IntegerField()
+    answers = serializers.IntegerField()
+    speech_min = serializers.FloatField()
+    days = serializers.IntegerField(help_text='дней со звонками')
+
+
+class SpeakingProgressSerializer(serializers.Serializer):
+    weeks = ProgressWeekSerializer(many=True)
+    calls = ProgressCallSerializer(many=True, help_text='последние звонки, от старого к новому')
+    skills = ProgressSkillSerializer(many=True)
+    weak = WeakSpotsSerializer()
+    totals = ProgressTotalsSerializer(help_text='за период weeks')

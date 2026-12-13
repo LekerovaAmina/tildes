@@ -1,7 +1,7 @@
 from django.core.management import call_command
 from django.db import connection
 from django.core.management.base import CommandError
-from django.test import Client, TestCase, override_settings
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
 from .models import (
@@ -14,13 +14,16 @@ from .models import (
     QuizAttemptAnswer,
     User,
     UserActivityDay,
+    DictionaryWord,
+    LessonWord,
     UserLessonProgress,
-    Word,
+    UserWordProgress,
 )
 
 SCHEMA_TABLES = {
     # Пользователи и контент
-    'levels', 'users', 'modules', 'media_files', 'lessons', 'lesson_blocks', 'words', 'texts',
+    'levels', 'users', 'modules', 'media_files', 'lessons', 'lesson_blocks', 'dictionary_words', 'lesson_words',
+    'texts',
     'grammar_rules', 'grammar_table_rows', 'grammar_examples', 'quizzes', 'quiz_questions', 'quiz_options',
     # Админка
     'audit_log',
@@ -31,13 +34,14 @@ SCHEMA_TABLES = {
     'ai_answers',
     # Звонки с персонажем (приложение speaking)
     'characters', 'speaking_scenarios', 'scenario_steps', 'call_sessions', 'call_answers', 'call_reports',
-    'voice_consents',
+    'voice_consents', 'user_daily_stats',
 }
 
 
 class SchemaTests(TestCase):
-    def test_all_32_tables_exist(self):
-        self.assertEqual(len(SCHEMA_TABLES), 32)
+    def test_all_34_tables_exist(self):
+        self.assertEqual(len(SCHEMA_TABLES), 34)
+        self.assertNotIn('words', set(connection.introspection.table_names()))
         self.assertLessEqual(SCHEMA_TABLES, set(connection.introspection.table_names()))
 
     def test_reserved_tables_not_created_yet(self):
@@ -53,7 +57,7 @@ class ApiTests(TestCase):
     def setUp(self):
         self.client = APIClient(HTTP_X_DEVICE_ID='test-device')
         self.module = Module.objects.get(level__code='B2', number=1)
-        self.words = list(Word.objects.filter(lesson__module=self.module))
+        self.words = list(DictionaryWord.objects.filter(lesson_links__lesson__module=self.module).distinct())
 
     def answers(self):
         detail = self.client.get(f'/api/modules/{self.module.id}/').json()
@@ -70,7 +74,8 @@ class ApiTests(TestCase):
         self.assertEqual(
             list(main.blocks.values_list('block_type', flat=True)), ['words', 'cards', 'grammar', 'text', 'quiz'],
         )
-        self.assertEqual(Word.objects.count(), 225)
+        self.assertEqual(LessonWord.objects.count(), 225)
+        self.assertEqual(DictionaryWord.objects.count(), 225)
 
     def test_content_api(self):
         self.assertEqual(len(self.client.get('/api/levels/').json()), 5)
@@ -105,7 +110,10 @@ class ApiTests(TestCase):
 
         r = self.client.post('/api/cards/complete/', {'module_id': self.module.id}, format='json').json()
         self.assertEqual((r['gained'], r['first']), (10, False))
-        self.assertEqual(len(self.client.get('/api/cards/review/').json()), 20)
+        # SM-2: оба слова теперь ждут завтрашнего дня — сегодня повторять нечего
+        self.assertEqual(self.client.get('/api/cards/review/').json(), [])
+        summary = self.client.get('/api/cards/review/summary/').json()
+        self.assertEqual((summary['due'], summary['next_count'], summary['total']), (0, 2, 2))
 
         user = User.objects.get()
         self.assertEqual(sum(PointTransaction.objects.values_list('amount', flat=True)), user.points)
@@ -151,7 +159,8 @@ class ApiTests(TestCase):
         self.client.post('/api/cards/answer/', {'word_id': self.words[0].id, 'result': 'learned'}, format='json')
         self.client.post('/api/cards/complete/', {'module_id': self.module.id}, format='json')
         call_command('load_content', verbosity=0)
-        self.assertTrue(Word.objects.filter(pk=self.words[0].id).exists())
+        self.assertTrue(LessonWord.objects.filter(word=self.words[0]).exists())
+        self.assertEqual(UserWordProgress.objects.get().word_id, self.words[0].id)
         self.assertEqual(UserLessonProgress.objects.get().cards_completions, 1)
         self.assertEqual(self.client.get('/api/progress/').json()['completedCardTopics'], [self.module.id])
 
@@ -209,15 +218,19 @@ class AdminTests(TestCase):
     def test_edit_writes_audit_log(self):
         admin = User.objects.create_superuser('a@example.com', 'pass-12345')
         self.client.force_login(admin)
-        word = Word.objects.first()
-        r = self.client.post(f'/django-admin/learning/word/{word.id}/change/', {
-            'lesson': word.lesson_id, 'kz': word.kz, 'ru': 'новый перевод', 'transcription': '',
-            'part_of_speech': '', 'example_kz': '', 'example_ru': '', 'sort_order': word.sort_order,
-            'status': 'published',
+        word = DictionaryWord.objects.first()
+        link = word.lesson_links.get()
+        r = self.client.post(f'/django-admin/learning/dictionaryword/{word.id}/change/', {
+            'kz': word.kz, 'ru': 'новый перевод', 'transcription': '',
+            'part_of_speech': '', 'example_kz': '', 'example_ru': '',
+            'lesson_links-TOTAL_FORMS': '1', 'lesson_links-INITIAL_FORMS': '1',
+            'lesson_links-0-id': link.id, 'lesson_links-0-word': word.id, 'lesson_links-0-lesson': link.lesson_id,
+            'lesson_links-0-sort_order': link.sort_order, 'lesson_links-0-status': 'published',
         })
         self.assertEqual(r.status_code, 302)
         log = AuditLog.objects.get()
-        self.assertEqual((log.action, log.entity_type, log.entity_id, log.actor), ('update', 'words', word.id, admin))
+        self.assertEqual((log.action, log.entity_type, log.entity_id, log.actor),
+                         ('update', 'dictionary_words', word.id, admin))
         self.assertEqual(log.changes['ru'][1], 'новый перевод')
 
     def test_admin_pages_open(self):
@@ -420,7 +433,7 @@ class PanelApiTests(TestCase):
         self.assertEqual(len(self.api.get(f'/api/panel/lessons/{lid}/words/').json()['words']), 1)
         r = self.api.delete(f'/api/panel/lessons/{lid}/blocks/cards/').json()
         self.assertEqual([b['type'] for b in r['blocks']], ['text'])
-        self.assertEqual(Word.objects.filter(lesson_id=lid).count(), 0)
+        self.assertEqual(LessonWord.objects.filter(lesson_id=lid).count(), 0)
 
     def test_search(self):
         r = self.api.get('/api/panel/search/', {'q': 'көңіл'}).json()
@@ -794,8 +807,9 @@ class LessonPathTests(TestCase):
         cls.b_text2 = LessonBlock.objects.create(lesson=cls.l2, block_type=T.TEXT, sort_order=1)
         cls.b_draft = LessonBlock.objects.create(lesson=cls.draft, block_type=T.TEXT, sort_order=1)
         cls.b_l3 = LessonBlock.objects.create(lesson=cls.l3, block_type=T.GRAMMAR, sort_order=1)
-        Word.objects.create(lesson=cls.l1, kz='сәлем', ru='привет', status=pub)
-        Word.objects.create(lesson=cls.l1, kz='черновик', ru='черновик')  # не опубликовано — ученик не видит
+        LessonWord.objects.create(lesson=cls.l1, word=DictionaryWord.objects.create(kz='сәлем', ru='привет'), status=pub)
+        # не опубликовано — ученик не видит
+        LessonWord.objects.create(lesson=cls.l1, word=DictionaryWord.objects.create(kz='черновик', ru='черновик'))
 
     def setUp(self):
         self.api = APIClient(HTTP_X_DEVICE_ID='path-test-device')
@@ -1060,3 +1074,180 @@ class AiAnswerTests(TestCase):
         self.assertIsNotNone(d['completed_at'])
         self.assertEqual(self.api.get(f'/api/ai/answers/{pk}/', HTTP_X_DEVICE_ID='other').status_code, 404)
         self.assertEqual(self.result('00000000-0000-0000-0000-000000000000', {'status': 'done'}).status_code, 404)
+
+
+class SrsTests(TestCase):
+    """SM-2 (learning/srs.py)."""
+
+    def test_schedule(self):
+        from datetime import datetime, timedelta
+        from django.utils import timezone
+        from . import srs
+        now = timezone.make_aware(datetime(2026, 12, 13, 15, 0))
+        p = UserWordProgress(ease=2.5)
+
+        self.assertTrue(srs.schedule(p, 'learned', now))
+        self.assertEqual((p.repetitions, p.interval_days, p.ease), (1, 1, 2.5))
+        self.assertEqual(timezone.localtime(p.due_at).isoformat()[:19], '2026-12-14T00:00:00')
+
+        # повтор в той же сессии, срок не пришёл — расписание не двигается
+        self.assertFalse(srs.schedule(p, 'learned', now + timedelta(hours=1)))
+        self.assertEqual(p.interval_days, 1)
+
+        self.assertTrue(srs.schedule(p, 'learned', now + timedelta(days=1)))
+        self.assertEqual((p.repetitions, p.interval_days), (2, 6))
+        self.assertTrue(srs.schedule(p, 'learned', now + timedelta(days=7)))
+        self.assertEqual((p.repetitions, p.interval_days), (3, 15))
+
+        p.last_result = 'learned'
+        self.assertTrue(srs.schedule(p, 'again', now + timedelta(days=8)))  # забыл раньше срока — сброс
+        self.assertEqual((p.repetitions, p.interval_days, p.ease), (0, 1, 2.18))
+        p.last_result = 'again'
+        self.assertFalse(srs.schedule(p, 'again', now + timedelta(days=8, hours=1)))  # второе «ещё раз» подряд
+        self.assertEqual(p.ease, 2.18)
+
+        for _ in range(10):
+            p.due_at = None
+            srs.schedule(p, 'again', now)
+        self.assertEqual(p.ease, 1.3)
+
+
+class DictionaryTests(TestCase):
+    """Общий словарь (dictionary_words + lesson_words) и колода «Повторение» по due_at."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from .models import Lesson, Level, Status
+        pub = Status.PUBLISHED
+        level = Level.objects.create(code='D1', title_kz='Тест', title_ru='Тест', is_published=True)
+        cls.m1 = Module.objects.create(level=level, number=1, title_kz='Бір', title_ru='Один', status=pub, sort_order=1)
+        cls.m2 = Module.objects.create(level=level, number=2, title_kz='Екі', title_ru='Два', status=pub, sort_order=2)
+        cls.l1 = Lesson.objects.create(module=cls.m1, code='1.1', title_kz='А', status=pub, sort_order=1)
+        cls.l2 = Lesson.objects.create(module=cls.m2, code='2.1', title_kz='Б', status=pub, sort_order=1)
+        cls.hidden = Lesson.objects.create(module=cls.m2, code='2.2', title_kz='В', sort_order=2)
+        cls.admin = User.objects.create_superuser('t@example.com', 'pass-12345')
+
+    def setUp(self):
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+        self.student = APIClient(HTTP_X_DEVICE_ID='dict-device')
+
+    def add(self, lesson, kz, ru):
+        r = self.api.post(f'/api/panel/lessons/{lesson.id}/words/', {'kz': kz, 'ru': ru}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        return r.json()
+
+    def test_same_word_in_two_lessons_is_one_dictionary_word(self):
+        a = self.add(self.l1, 'Сәлем', 'привет')
+        b = self.add(self.l2, ' сәлем ', 'Привет!')
+        self.assertNotEqual(a['id'], b['id'])
+        self.assertEqual(a['word_id'], b['word_id'])
+        self.assertEqual(DictionaryWord.objects.count(), 1)
+        self.assertEqual(self.api.get(f'/api/panel/lessons/{self.l1.id}/words/').json()['words'][0]['used_in'], 2)
+        # дважды в один урок нельзя
+        r = self.api.post(f'/api/panel/lessons/{self.l1.id}/words/', {'kz': 'сәлем', 'ru': 'привет'}, format='json')
+        self.assertEqual(r.status_code, 400)
+
+        # ученик учит слово один раз: прогресс общий для обеих тем
+        ids = {m.id: [w['id'] for w in self.student.get(f'/api/modules/{m.id}/').json()['words']] for m in (self.m1, self.m2)}
+        self.assertEqual(ids[self.m1.id], ids[self.m2.id])
+        self.student.post('/api/cards/answer/', {'word_id': a['word_id'], 'result': 'learned'}, format='json')
+        self.assertEqual(UserWordProgress.objects.get().word_id, a['word_id'])
+
+        # правка карточки меняет слово в словаре — значит, в обоих уроках
+        self.api.patch(f"/api/panel/words/{b['id']}/", {'ru': 'здравствуй'}, format='json')
+        self.assertEqual(DictionaryWord.objects.get().ru, 'здравствуй')
+        # удаление карточки урока слово из словаря не удаляет
+        self.api.delete(f"/api/panel/words/{a['id']}/")
+        self.assertEqual((DictionaryWord.objects.count(), LessonWord.objects.count()), (1, 1))
+
+    def test_edit_onto_existing_word_relinks(self):
+        a = self.add(self.l1, 'үй', 'дом')
+        b = self.add(self.l2, 'үй', 'дом')
+        c = self.add(self.l2, 'бала', 'ребёнок')
+        r = self.api.patch(f"/api/panel/words/{c['id']}/", {'kz': 'үй', 'ru': 'дом'}, format='json')
+        self.assertEqual(r.status_code, 400)  # такое слово в уроке уже есть
+        self.api.delete(f"/api/panel/words/{b['id']}/")
+        r = self.api.patch(f"/api/panel/words/{c['id']}/", {'kz': 'үй', 'ru': 'дом'}, format='json').json()
+        self.assertEqual(r['word_id'], a['word_id'])
+
+    def test_review_deck_by_due_at(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        words = [self.add(self.l1, f'сөз{i}', f'слово{i}')['word_id'] for i in range(3)]
+        hidden = DictionaryWord.objects.create(kz='жасырын', ru='скрытое')
+        LessonWord.objects.create(lesson=self.hidden, word=hidden, status='published')  # урок — черновик
+        self.student.get('/api/progress/')
+        user = User.objects.get(email__endswith=User.DEVICE_EMAIL_DOMAIN)
+        now = timezone.now()
+        for wid, days in zip(words, (-3, -1, 2)):
+            UserWordProgress.objects.create(user=user, word_id=wid, due_at=now + timedelta(days=days), interval_days=1)
+        UserWordProgress.objects.create(user=user, word=hidden, due_at=now - timedelta(days=5))
+
+        deck = self.student.get('/api/cards/review/').json()
+        self.assertEqual([c['id'] for c in deck], words[:2])  # самое просроченное первым, будущее и скрытое — нет
+        self.assertEqual(deck[0]['module_id'], self.m1.id)
+        s = self.student.get('/api/cards/review/summary/').json()
+        self.assertEqual((s['due'], s['next_count'], s['total']), (2, 1, 3))
+
+        r = self.student.post('/api/cards/answer/', {'word_id': words[0], 'result': 'learned'}, format='json').json()
+        self.assertEqual(r['interval_days'], 1)
+        self.assertEqual(len(self.student.get('/api/cards/review/').json()), 1)
+
+    def test_load_content_keeps_dictionary_ids(self):
+        call_command('load_content', verbosity=0)
+        before = dict(LessonWord.objects.values_list('id', 'word_id'))
+        call_command('load_content', verbosity=0)
+        self.assertEqual(dict(LessonWord.objects.values_list('id', 'word_id')), before)
+
+
+class WordsMigrationTests(TransactionTestCase):
+    """0007–0009: words → dictionary_words + lesson_words, прогресс и ответы — на словарь."""
+
+    def test_forward(self):
+        from django.db.migrations.executor import MigrationExecutor
+        executor = MigrationExecutor(connection)
+        old = [('learning', '0006_ai_answer_failed')]
+        latest = executor.loader.graph.leaf_nodes()
+        executor.migrate(old)
+        apps = executor.loader.project_state(old).apps
+        Level, Module_, Lesson = (apps.get_model('learning', n) for n in ('Level', 'Module', 'Lesson'))
+        Word, Progress = apps.get_model('learning', 'Word'), apps.get_model('learning', 'UserWordProgress')
+        User_, CardSession_, CardAnswer_ = (apps.get_model('learning', n) for n in ('User', 'CardSession', 'CardAnswer'))
+        level = Level.objects.create(code='M1', title_kz='т', title_ru='т')
+        module = Module_.objects.create(level=level, number=1, title_kz='т', title_ru='т')
+        l1 = Lesson.objects.create(module=module, code='1.1', title_kz='а')
+        l2 = Lesson.objects.create(module=module, code='1.2', title_kz='б')
+        w1 = Word.objects.create(lesson=l1, kz='Сәлем', ru='привет', status='published', transcription='')
+        w2 = Word.objects.create(lesson=l2, kz='сәлем ', ru='Привет', status='published', transcription='[sæˈlem]')
+        w3 = Word.objects.create(lesson=l2, kz='үй', ru='дом', status='draft', sort_order=1)
+        user = User_.objects.create(email='m@example.com', password='!')
+        Progress.objects.create(user=user, word=w1, learned_count=2, again_count=1, last_result='learned')
+        Progress.objects.create(user=user, word=w2, again_count=2, last_result='again')
+        session = CardSession_.objects.create(user=user)
+        CardAnswer_.objects.create(session=session, word=w2, result='again')
+
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate(latest)
+
+        d = DictionaryWord.objects.get(kz='Сәлем')
+        self.assertEqual((d.id, d.transcription), (w1.id, '[sæˈlem]'))
+        self.assertEqual(DictionaryWord.objects.count(), 2)
+        self.assertEqual(sorted(LessonWord.objects.values_list('id', 'word_id', 'status')),
+                         [(w1.id, d.id, 'published'), (w2.id, d.id, 'published'), (w3.id, w3.id, 'draft')])
+        p = UserWordProgress.objects.get()
+        self.assertEqual((p.word_id, p.learned_count, p.again_count, p.interval_days, p.ease), (d.id, 2, 3, 1, 1.9))
+        self.assertIsNotNone(p.due_at)
+        self.assertEqual(CardAnswer.objects.get().word_id, d.id)
+        # счётчик id сдвинут: новое слово создаётся без конфликта
+        self.assertGreater(DictionaryWord.objects.create(kz='жаңа', ru='новый').id, w3.id)
+
+
+class E2eCleanupTests(TestCase):
+    def test_deletes_only_e2e_students(self):
+        User.objects.create_user('pw-1@e2e.test', 'pass-12345')
+        User.objects.create_user('kid@b.kz', 'pass-12345')
+        User.objects.create_superuser('boss@e2e.test', 'pass-12345')  # сотрудников не трогаем
+        call_command('delete_e2e_users', verbosity=0)
+        self.assertEqual(sorted(User.objects.values_list('email', flat=True)), ['boss@e2e.test', 'kid@b.kz'])

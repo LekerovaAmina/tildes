@@ -28,7 +28,9 @@ def test_parse_rejects_bad_answers(text):
 
 @pytest.fixture(autouse=True)
 def no_pause(monkeypatch):
-    monkeypatch.setattr(language, '_paused_until', 0.0)
+    monkeypatch.setattr(language, '_paused_until', {})
+    monkeypatch.setattr(language.morph, 'analyze_words', lambda ws: None)  # apertium в тестах — только где подменён
+    monkeypatch.setattr(language.morph, 'unknown_words', lambda t: None)
 
 
 def test_disabled_without_key(monkeypatch):
@@ -51,7 +53,6 @@ def test_second_attempt_after_bad_format(monkeypatch):
     with mock.patch.object(language, 'chat') as chat:
         assert language.check_answer('Сұрақ?', 'иә') is None  # пауза: следующий ответ не ждёт таймаут
     chat.assert_not_called()
-    monkeypatch.setattr(language, '_paused_until', 0.0)
 
 
 def test_review_becomes_hint():
@@ -72,3 +73,68 @@ def test_worker_checks_only_questions():
         check.reset_mock()
         speech_task(expected_text='Сәлем от', task='read_aloud')
         check.assert_not_called()
+
+
+LOCAL_OK = {'grammar': 60, 'vocabulary': 80, 'corrected': 'Мен Алматыдан келдім.',
+            'errors': [{'wrong': 'алматыда келдім', 'right': 'Алматыдан келдім', 'why': 'Откуда — исходный падеж «-дан».'}],
+            'comment': 'Следите за падежами.'}
+
+
+def test_strict_parse_accepts_schema_json():
+    import json
+    r = language.parse(json.dumps(LOCAL_OK, ensure_ascii=False), strict=True)
+    assert r['errors'][0]['right'] == 'Алматыдан келдім'
+
+
+@pytest.mark.parametrize('bad', [
+    '```json\n{"grammar": 1}\n```',                                       # обёртка — не чистый JSON
+    '{"grammar": "60", "vocabulary": 80, "corrected": "", "errors": [], "comment": ""}',  # оценка строкой
+    '{"grammar": 160, "vocabulary": 80, "corrected": "", "errors": [], "comment": ""}',   # вне 0…100
+    '{"grammar": 60, "vocabulary": 80, "corrected": "", "errors": [], "comment": "Жақсы, бәрі дұрыс"}',  # не по-русски
+    '{"grammar": 60, "vocabulary": 80, "errors": [], "comment": ""}',     # нет corrected
+    '{"grammar": 60, "vocabulary": 80, "corrected": "", "errors": [1,2,3,4], "comment": ""}',
+])
+def test_strict_parse_rejects(bad):
+    with pytest.raises(ValueError):
+        language.parse(bad, strict=True)
+
+
+def test_russian_check_allows_quoted_kazakh():
+    assert language._russian('Нужно «Алматыдан»: исходный падеж на «-дан».')
+    assert not language._russian('Сөз дұрыс емес')
+
+
+def test_local_model_gets_schema_and_falls_back_to_proxy(monkeypatch):
+    import json
+    monkeypatch.setenv('LLM_PROVIDER', 'local,proxy')
+    monkeypatch.setenv('OLLAMA_URL', 'http://ollama:11434')
+    monkeypatch.setenv('LLM_API_KEY', 'k')
+    resp = mock.Mock(status_code=200)
+    resp.json.return_value = {'message': {'content': json.dumps(LOCAL_OK, ensure_ascii=False)}}
+    resp.raise_for_status.return_value = None
+    with mock.patch.object(language.requests, 'post', return_value=resp) as post:
+        r = language.check_answer('Сіз қайдан келдіңіз?', 'мен алматыда келдім')
+    url, body = post.call_args.args[0], post.call_args.kwargs['json']
+    assert url == 'http://ollama:11434/api/chat' and body['format'] == language.SCHEMA and body['stream'] is False
+    assert (r['checker']['provider'], r['checker']['model']) == ('local', 'gemma3:4b')
+    assert r['errors'][0]['verified'] is None  # apertium в этом тесте недоступен — правка не проверена, но показана
+
+    proxy_answer = '{"grammar": 70, "vocabulary": 70, "corrected": "иә", "errors": [], "comment": "Хорошо."}'
+    with mock.patch.object(language, 'chat', side_effect=[language.requests.ConnectionError('нет ollama'), proxy_answer]) as chat:
+        r = language.check_answer('Сұрақ?', 'иә')
+    assert [c.args[1] for c in chat.call_args_list] == ['local', 'proxy']
+    assert r['checker']['provider'] == 'proxy'
+
+
+def test_verify_drops_invented_and_misplaced_fixes(monkeypatch):
+    known = {'алматыдан': ['Алматы<np><top><abl>'], 'келдім': ['кел<v><iv><past><p1><sg>'], 'мен': ['мен<prn>']}
+    monkeypatch.setattr(language.morph, 'analyze_words', lambda ws: {w.lower(): known.get(w.lower(), []) for w in ws})
+    monkeypatch.setattr(language.morph, 'unknown_words', lambda t: [])
+    review = {'grammar': 50, 'vocabulary': 80, 'corrected': 'Мен Алматыдантан келдім.', 'comment': 'Падежи.',
+              'errors': [{'wrong': 'алматыда', 'right': 'Алматыдан', 'why': 'Исходный падеж.'},
+                         {'wrong': 'келдім', 'right': 'келдімтұғын', 'why': 'Выдуманная форма.'},
+                         {'wrong': 'студентпін', 'right': 'студент', 'why': 'Этого слова нет в ответе.'}]}
+    r = language.verify(review, 'Сіз қайдан келдіңіз?', 'мен алматыда келдім')
+    assert [(e['wrong'], e['verified']) for e in r['errors']] == [('алматыда', True)]
+    assert r['checker']['dropped'] == 2
+    assert r['corrected'] == 'мен Алматыдан келдім'  # «Алматыдантан» неизвестно — собрано из проверенной правки

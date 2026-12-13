@@ -1,8 +1,12 @@
-"""Разговорная практика: «звонок» с персонажем по сценарию урока (7 таблиц).
+"""Разговорная практика: «звонок» с персонажем по сценарию урока (8 таблиц).
 
   • Контент (учитель) — characters, speaking_scenarios (один на урок), scenario_steps (read_aloud / question)
   • Звонки (ученик) — call_sessions, call_answers (аудио ответа → проверка ИИ), call_reports
   • Согласие на запись голоса — voice_consents
+  • Прогресс речи по дням — user_daily_stats (speaking/stats.py)
+
+Вопросы персонажа озвучиваются заранее: при сохранении сценария ядро ставит задачу ai.synthesize_step
+(speaking/tts.py), mp3 приходит обратно и сохраняется в media_files (scenario_steps.tts_audio).
 
 Аудио ответа проверяет ИИ-сервис через очередь (learning/ai.py → ai.process_answer): call_answers
 ссылается на ai_answers. Файлы записей старше CALL_AUDIO_RETENTION_DAYS (90) удаляет
@@ -77,7 +81,14 @@ class ScenarioStep(models.Model):
     example_answers = models.JSONField('Примеры ответов', default=list, blank=True)
     max_seconds = models.PositiveSmallIntegerField('Длина ответа, с', default=60)
     audio = models.ForeignKey(MediaFile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
-                              verbose_name='Озвучка реплики')
+                              verbose_name='Озвучка реплики')  # загружена учителем — важнее синтеза
+    # синтез речи (ai-service, app/tts.py): для какого текста, статус, файл
+    tts_status = models.CharField('Синтез: статус', max_length=8, blank=True,
+                                  choices=[('pending', 'В очереди'), ('ready', 'Готово'), ('failed', 'Ошибка')])
+    tts_text = models.TextField('Синтез: текст', blank=True)  # text_kz, по которому заказан/сделан синтез
+    tts_audio = models.ForeignKey(MediaFile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+                                  verbose_name='Синтезированная озвучка')
+    tts_error = models.CharField('Синтез: ошибка', max_length=500, blank=True)
 
     class Meta:
         db_table = 'scenario_steps'
@@ -87,6 +98,15 @@ class ScenarioStep(models.Model):
 
     def __str__(self):
         return f'{self.get_step_type_display()}: {self.text_kz[:40]}'
+
+    @property
+    def voice(self):
+        """Озвучка для ученика: загруженная учителем или готовый синтез текущего текста; иначе None."""
+        if self.audio_id and self.audio.file:
+            return self.audio
+        if self.tts_status == 'ready' and self.tts_audio_id and self.tts_text == self.text_kz:
+            return self.tts_audio
+        return None
 
     @property
     def reference(self):
@@ -184,6 +204,41 @@ class CallReport(models.Model):
         db_table = 'call_reports'
         verbose_name = 'Разбор звонка'
         verbose_name_plural = 'Разборы звонков'
+
+
+class UserDailyStats(models.Model):
+    """Речь ученика за день — для отчёта о прогрессе (speaking/stats.py). Пересчитывается целиком из готовых
+    разборов звонков этого дня, когда очередной разбор готов: строку можно удалить и собрать заново
+    (manage.py rebuild_daily_stats). День — по времени начала звонка (TIME_ZONE сервера)."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='daily_stats')
+    day = models.DateField('День')
+    calls = models.PositiveSmallIntegerField('Звонков', default=0)
+    answers = models.PositiveSmallIntegerField('Проверенных ответов', default=0)
+    missed = models.PositiveSmallIntegerField('Пропущенных шагов', default=0)
+    words = models.PositiveIntegerField('Сказано слов', default=0)
+    speech_s = models.FloatField('Речи, с', default=0)
+    # темп: сумма и число значений «слов в минуту» по ответам — средний темп дня = wpm_sum / wpm_n
+    wpm_sum = models.FloatField(default=0)
+    wpm_n = models.PositiveSmallIntegerField(default=0)
+    pauses = models.PositiveSmallIntegerField('Пауз ≥ 0,5 с', default=0)
+    long_pauses = models.PositiveSmallIntegerField('Пауз ≥ 1,5 с', default=0)
+    score_sum = models.PositiveIntegerField(default=0)  # сумма оценок звонков 0…100
+    skills = models.JSONField('Навыки', default=dict, blank=True)  # {key: [сумма, звонков]}
+    sounds = models.JSONField('Казахские звуки', default=dict, blank=True)  # {буква: {total, ok}}
+    fixes = models.JSONField('Что исправить', default=dict, blank=True)  # {код подсказки: сколько раз}
+    grammar_errors = models.PositiveSmallIntegerField('Грамматических ошибок', default=0)
+    updated_at = models.DateTimeField('Обновлено', auto_now=True)
+
+    class Meta:
+        db_table = 'user_daily_stats'
+        ordering = ['-day']
+        constraints = [models.UniqueConstraint(fields=['user', 'day'], name='user_daily_stats_uniq')]
+        verbose_name = 'Статистика за день'
+        verbose_name_plural = 'Статистика по дням'
+
+    def __str__(self):
+        return f'{self.user_id} {self.day}'
 
 
 class VoiceConsent(models.Model):

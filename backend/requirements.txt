@@ -11,3 +11,5 @@ google-auth>=2.30,<3
 requests>=2.32,<3
 # Очередь задач для ИИ-сервиса (learning/ai.py): брокер — Redis
 celery[redis]>=5.4,<6
+# Сервер приложения на проде (infra/docker-compose.prod.yml)
+gunicorn>=23,<24

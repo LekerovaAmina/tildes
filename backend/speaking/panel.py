@@ -20,9 +20,11 @@ from learning.panel_api import audit, lesson_head, panel
 from learning.panel_serializers import errors
 
 from .models import CallAnswer, CallReport, CallSession, Character, ScenarioStep, SpeakingScenario
+from .tts import drop_tts_file, queue_tts
 from .serializers import CharacterSerializer, PanelAiQueueSerializer, PanelScenarioListSerializer, PanelScenarioSerializer
 
 RECENT_CALLS = 20
+STEP_PREFETCH = ('steps__audio', 'steps__tts_audio')
 
 
 def scenario_data(lesson, scenario):
@@ -37,7 +39,9 @@ def scenario_data(lesson, scenario):
         'characters': characters,
         'steps': [{'id': st.id, 'type': st.step_type, 'text_kz': st.text_kz, 'text_ru': st.text_ru,
                    'expected_text': st.expected_text, 'example_answers': st.example_answers,
-                   'max_seconds': st.max_seconds, 'audio_id': st.audio_id}
+                   'max_seconds': st.max_seconds, 'audio_id': st.audio_id,
+                   'tts_status': st.tts_status, 'tts_error': st.tts_error,
+                   'voice_url': st.voice.file.url if st.voice else None}
                   for st in scenario.steps.all()],
     }
 
@@ -65,6 +69,8 @@ def ai_queue(request):
     durations = [(a.completed_at - a.created_at).total_seconds()
                  for a in done_today.only('created_at', 'completed_at')[:500]]
     # звонки, где ни один ответ не проверен, оценки не имеют — в среднюю не идут
+    checkers = [r['review'].get('checker') or {} for r in done_today.values_list('result', flat=True)[:500]
+                if isinstance(r, dict) and isinstance(r.get('review'), dict)]
     reports = (CallSession.objects.filter(report__status='ready', report__ready_at__gte=today)
                .filter(answers__ai_answer__status=AiAnswer.State.DONE).distinct())
 
@@ -95,6 +101,13 @@ def ai_queue(request):
         'avg_score_today': (round(CallReport.objects.filter(session__in=reports).aggregate(v=Avg('score'))['v'])
                             if reports.exists() else None),
         'avg_check_s': round(sum(durations) / len(durations), 1) if durations else None,
+        'grammar': {
+            'checked': len(checkers),
+            'local': sum(c.get('provider') == 'local' for c in checkers),
+            'model': next((c['model'] for c in checkers if c.get('model')), None),
+            'morph': any(c.get('morph') for c in checkers),
+            'dropped': sum(int(c.get('dropped') or 0) for c in checkers),
+        } if checkers else None,
         'stuck': call_answers.filter(status=AiAnswer.State.PENDING,
                                          created_at__lt=timezone.now() - timedelta(minutes=5)).count(),
         'calls': rows,
@@ -109,7 +122,7 @@ def ai_queue(request):
 @transaction.atomic
 def lesson_scenario(request, pk):
     lesson = get_object_or_404(Lesson.objects.select_related('module__level'), pk=pk)
-    scenario = SpeakingScenario.objects.filter(lesson=lesson).prefetch_related('steps').first()
+    scenario = SpeakingScenario.objects.filter(lesson=lesson).prefetch_related(*STEP_PREFETCH).first()
     if request.method == 'GET':
         return Response(scenario_data(lesson, scenario))
 
@@ -149,9 +162,13 @@ def lesson_scenario(request, pk):
         step.max_seconds = st['max_seconds']
         step.audio_id = st['audio_id']
         step.save()
-        keep.append(step.id)
-    removed = [sid for sid in existing if sid not in keep]
+        keep.append(step)
+    removed = [sid for sid in existing if sid not in {st.id for st in keep}]
+    for sid in removed:
+        drop_tts_file(existing[sid])
     ScenarioStep.objects.filter(pk__in=removed).delete()
+    # вопросы персонажа озвучиваются сразу, а не во время звонка (ai-service, задача ai.synthesize_step)
+    voiced = queue_tts(keep)
 
     if created:
         action = AuditLog.Action.CREATE
@@ -159,6 +176,22 @@ def lesson_scenario(request, pk):
         action = AuditLog.Action.PUBLISH
     else:
         action = AuditLog.Action.UPDATE
-    audit(request, action, scenario, lesson=lesson.id, steps=len(keep), removed_steps=len(removed))
-    scenario = SpeakingScenario.objects.prefetch_related('steps').get(pk=scenario.pk)
+    audit(request, action, scenario, lesson=lesson.id, steps=len(keep), removed_steps=len(removed), tts_queued=voiced)
+    scenario = SpeakingScenario.objects.prefetch_related(*STEP_PREFETCH).get(pk=scenario.pk)
+    return Response(scenario_data(lesson, scenario))
+
+
+@extend_schema(tags=['panel'], summary='Озвучить вопросы сценария заново',
+               description='Заказывает синтез всех вопросов без аудио учителя, даже готовых '
+                           '(например, после смены голоса TTS_MODEL). Обычно не нужно: при сохранении сценария '
+                           'новые и изменённые вопросы озвучиваются сами.',
+               request=None, responses={200: PanelScenarioSerializer, **errors(404)})
+@panel(['POST'])
+@transaction.atomic
+def scenario_tts(request, pk):
+    lesson = get_object_or_404(Lesson.objects.select_related('module__level'), pk=pk)
+    scenario = get_object_or_404(SpeakingScenario.objects.prefetch_related(*STEP_PREFETCH), lesson=lesson)
+    queued = queue_tts(list(scenario.steps.all()), force=True)
+    audit(request, AuditLog.Action.UPDATE, scenario, lesson=lesson.id, tts_queued=queued)
+    scenario = SpeakingScenario.objects.prefetch_related(*STEP_PREFETCH).get(pk=scenario.pk)
     return Response(scenario_data(lesson, scenario))

@@ -168,6 +168,7 @@ export const api = {
   lesson: (id) => request(`/lessons/${id}/`),
   completeStep: (lessonId, stepId) => write(`/lessons/${lessonId}/steps/${stepId}/complete/`),
   reviewDeck: (size = 20) => request(`/cards/review/?size=${size}`),
+  reviewSummary: () => request('/cards/review/summary/'),
   answerCard: (wordId, result) => write('/cards/answer/', { word_id: wordId, result }),
   completeTopic: (moduleId = null) => write('/cards/complete/', { module_id: moduleId }),
   // Старый прогресс по темам: фронтенд перешёл на шаги уроков (completeStep), эндпоинт пока остаётся на сервере
@@ -183,6 +184,7 @@ export const api = {
   revokeVoiceConsent: () => request('/speaking/consent/', { method: 'DELETE' }),
   callScenario: (lessonId) => request(`/lessons/${lessonId}/scenario/`),
   calls: () => request('/calls/'),
+  speakingProgress: (weeks = 8) => request(`/progress/speaking/?weeks=${weeks}`),
   startCall: (lessonId) => request('/calls/', { method: 'POST', body: { lesson_id: lessonId } }),
   // ответ на шаг: запись уходит в очередь ИИ, сервер отвечает 202 сразу
   uploadCallAnswer: (callId, stepId, blob, durationS) =>
@@ -232,6 +234,7 @@ export const panelApi = {
   aiQueue: () => request('/panel/ai/'),
   scenario: (lessonId) => request(`/panel/lessons/${lessonId}/scenario/`),
   saveScenario: (lessonId, data) => send(`/panel/lessons/${lessonId}/scenario/`, 'PUT', data),
+  revoiceScenario: (lessonId) => send(`/panel/lessons/${lessonId}/scenario/tts/`, 'POST', {}),
   // Только админ (IsAdmin): пользователи и онлайн
   users: ({ q = '', role = '' } = {}) => request(`/panel/users/?${new URLSearchParams({ q, role })}`),
   user: (id) => request(`/panel/users/${id}/`),

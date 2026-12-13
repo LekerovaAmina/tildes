@@ -27,6 +27,7 @@ from rest_framework.response import Response
 from .admin import write_audit
 from .permissions import IsAdmin, IsTeacher
 from .management.commands.load_content import sync_ordered
+from . import dictionary
 from . import panel_serializers as ps
 from .panel_serializers import errors
 from .models import (
@@ -46,7 +47,8 @@ from .models import (
     Text,
     User,
     UserActivityDay,
-    Word,
+    DictionaryWord,
+    LessonWord,
 )
 
 PUBLISHED = Status.PUBLISHED
@@ -146,7 +148,7 @@ def module_data(module):
         'color': module.color,
         'status': module.status,
         'lesson_count': len(lessons),
-        'word_count': Word.objects.filter(lesson__module=module).count(),
+        'word_count': LessonWord.objects.filter(lesson__module=module).values('word').distinct().count(),
         'grammar_title': rule.title_kz if rule else '',
         'lessons': [lesson_short(l) for l in lessons],
     }
@@ -245,8 +247,14 @@ def lesson_head(lesson):
 
 
 def word_data(w):
+    """Карточка урока (LessonWord) для панели. id — карточки урока, word_id — слова в словаре."""
+    used_in = getattr(w, 'used_in', None)
+    if used_in is None:
+        used_in = w.word.lesson_links.count()
     return {
         'id': w.id,
+        'word_id': w.word_id,
+        'used_in': used_in,
         'kz': w.kz,
         'ru': w.ru,
         'transcription': w.transcription,
@@ -277,7 +285,7 @@ def dashboard(request):
     stats = {
         'modules': Module.objects.filter(level__code=code).count(),
         'lessons': lessons.count(),
-        'words': Word.objects.filter(lesson__module__level__code=code).count(),
+        'words': DictionaryWord.objects.filter(lesson_links__lesson__module__level__code=code).distinct().count(),
         'questions': QuizQuestion.objects.filter(quiz__lesson__module__level__code=code).count(),
     }
 
@@ -339,10 +347,10 @@ def search(request):
     if len(q) < 2:
         return Response({'lessons': [], 'words': []})
     lessons = Lesson.objects.select_related('module__level')
-    words = Word.objects.select_related('lesson__module__level')
+    words = LessonWord.objects.select_related('lesson__module__level', 'word')
     # PostgreSQL: icontains → ILIKE, регистр кириллицы учитывается корректно
     lessons = lessons.filter(Q(title_kz__icontains=q) | Q(title_ru__icontains=q))[:8]
-    words = words.filter(Q(kz__icontains=q) | Q(ru__icontains=q))[:8]
+    words = words.filter(Q(word__kz__icontains=q) | Q(word__ru__icontains=q))[:8]
     return Response({
         'lessons': [{'id': l.id, 'title': l.title_kz, 'where': where(l)} for l in lessons],
         'words': [{'id': w.id, 'lesson_id': w.lesson_id, 'kz': w.kz, 'ru': w.ru, 'where': where(w.lesson)} for w in words],
@@ -625,19 +633,25 @@ def blocks_reorder(request, pk):
 #  Карточки слов
 # =====================================================================
 
-WORD_FIELDS = ('kz', 'ru', 'transcription', 'part_of_speech', 'example_kz', 'example_ru')
-
-
-def apply_word(word, d):
-    for f in WORD_FIELDS:
-        if f in d:
-            setattr(word, f, (d[f] or '').strip())
-    if 'status' in d:
-        set_status(word, d['status'])
+def apply_word(link, d):
+    """Правка карточки урока: статус — у карточки, остальное — у слова в словаре (learning/dictionary.py)."""
+    word = dictionary.edit(link, d)
     if 'image_id' in d:
         word.image = get_object_or_404(MediaFile, pk=d['image_id'], kind=MediaFile.Kind.IMAGE) if d['image_id'] else None
-    if not word.kz or not word.ru:
-        raise ValidationError({'kz' if not word.kz else 'ru': 'Обязательное поле'})
+    word.save()
+    link.word = word
+    if 'status' in d:
+        set_status(link, d['status'])
+    link.save()
+
+
+def new_word(lesson, d, sort_order):
+    word = dictionary.find_or_create(d.get('kz'), d.get('ru'), **{f: (d.get(f) or '').strip() for f in dictionary.TEXT_FIELDS})
+    link = dictionary.link(lesson, word, sort_order, PUBLISHED)
+    if d.get('image_id'):
+        word.image = get_object_or_404(MediaFile, pk=d['image_id'], kind=MediaFile.Kind.IMAGE)
+        word.save()
+    return link
 
 
 @extend_schema(methods=['GET'], tags=['panel'], summary='Карточки урока',
@@ -649,16 +663,13 @@ def apply_word(word, d):
 def words(request, pk):
     lesson = get_object_or_404(Lesson.objects.select_related('module__level'), pk=pk)
     if request.method == 'POST':
-        word = Word(lesson=lesson, sort_order=(lesson.words.aggregate(m=Max('sort_order'))['m'] or -1) + 1,
-                    status=PUBLISHED)
-        apply_word(word, request.data)
-        word.save()
+        word = new_word(lesson, request.data, (lesson.words.aggregate(m=Max('sort_order'))['m'] or -1) + 1)
         ensure_block(lesson, 'cards') if 'cards' not in lesson_blocks(lesson) else None
         audit(request, AuditLog.Action.CREATE, word, where=where(lesson))
         return Response(word_data(word), status=status.HTTP_201_CREATED)
     return Response({
         'lesson': lesson_head(lesson),
-        'words': [word_data(w) for w in lesson.words.select_related('image').order_by('sort_order', 'id')],
+        'words': [word_data(w) for w in dictionary.with_usage(lesson.words.all()).order_by('sort_order', 'id')],
     })
 
 
@@ -669,13 +680,14 @@ def words(request, pk):
                responses={200: ps.OkSerializer, **errors(404)})
 @panel(['PATCH', 'DELETE'])
 def word(request, pk):
-    word = get_object_or_404(Word.objects.select_related('lesson__module__level'), pk=pk)
+    word = get_object_or_404(LessonWord.objects.select_related('lesson__module__level', 'word'), pk=pk)
     if request.method == 'DELETE':
+        # Из словаря слово не удаляется: на него может ссылаться прогресс учеников и другие уроки
         audit(request, AuditLog.Action.DELETE, word, where=where(word.lesson))
         word.delete()
         return Response({'ok': True})
-    apply_word(word, request.data)
-    word.save()
+    with transaction.atomic():
+        apply_word(word, request.data)
     audit(request, AuditLog.Action.UPDATE, word, where=where(word.lesson))
     return Response(word_data(word))
 
@@ -710,17 +722,22 @@ def words_import(request, pk):
     lesson = get_object_or_404(Lesson.objects.select_related('module__level'), pk=pk)
     raw = request.data.get('csv', '')
     order = (lesson.words.aggregate(m=Max('sort_order'))['m'] or -1) + 1
-    created = []
+    created, rows = [], 0
+    present = set(lesson.words.values_list('word_id', flat=True))
     for row in csv.reader(io.StringIO(raw), delimiter=';'):
         row = [c.strip() for c in row] + [''] * 5
         kz, ru, pos, ex_kz, ex_ru = row[:5]
         if not kz or not ru or kz.lower() == 'kz':
             continue
-        created.append(Word(lesson=lesson, kz=kz, ru=ru, part_of_speech=pos, example_kz=ex_kz, example_ru=ex_ru,
-                            sort_order=order + len(created), status=PUBLISHED))
-    if not created:
+        rows += 1
+        word = dictionary.find_or_create(kz, ru, part_of_speech=pos, example_kz=ex_kz, example_ru=ex_ru)
+        if word.id in present:
+            continue  # уже есть в уроке
+        present.add(word.id)
+        created.append(LessonWord(lesson=lesson, word=word, sort_order=order + len(created), status=PUBLISHED))
+    if not rows:
         raise ValidationError({'csv': 'Не нашёл ни одной строки вида «слово;перевод»'})
-    Word.objects.bulk_create(created)
+    LessonWord.objects.bulk_create(created)
     if 'cards' not in lesson_blocks(lesson):
         ensure_block(lesson, 'cards')
     audit(request, AuditLog.Action.CREATE, lesson, where=where(lesson), imported_words=len(created))

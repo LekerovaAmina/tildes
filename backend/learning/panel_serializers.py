@@ -266,7 +266,9 @@ class PanelImageSerializer(serializers.Serializer):
 
 
 class PanelWordSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(help_text='Карточка урока (lesson_words)')
+    word_id = serializers.IntegerField(help_text='Слово в словаре (dictionary_words)')
+    used_in = serializers.IntegerField(help_text='В скольких уроках есть это слово; правка меняет его везде')
     kz = serializers.CharField()
     ru = serializers.CharField()
     transcription = serializers.CharField(allow_blank=True)

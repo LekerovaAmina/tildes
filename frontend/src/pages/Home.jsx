@@ -7,6 +7,7 @@ import { Avatar, Button, LessonNode, Progress, Spinner } from '../components/ui.
 import { useAuth } from '../store/auth.jsx'
 import { currentStep, stepLink, useLesson, useLevelPath } from '../store/path.js'
 import { streakOf, useProgress } from '../store/progress.jsx'
+import { dueLabel, wordsPlural } from '../store/srs.js'
 
 // Figma «Ученик · Главная (карта уровня)»: модули и уроки змейкой, справа — «Продолжить», серия, рейтинг.
 // Карта — GET /api/levels/b2/path/: уроки в 4 состояниях (закрыт / доступен / в процессе / пройден).
@@ -124,6 +125,11 @@ function ModuleCard({ module: m, cont }) {
 }
 
 export default function Home() {
+  const [review, setReview] = useState(null)
+  useEffect(() => {
+    api.reviewSummary().then(setReview).catch(() => setReview(null))
+  }, [])
+
   const { user } = useAuth()
   const { name, activeDays } = useProgress()
   const { data: path, error, reload } = useLevelPath()
@@ -220,7 +226,13 @@ export default function Home() {
             <span className="grow">
               <b>Повторение слов</b>
               <br />
-              <span className="t-small muted">Трудные слова возвращаются чаще</span>
+              <span className="t-small muted">
+                {review?.due > 0
+                  ? `Сегодня к повторению: ${review.due} ${wordsPlural(review.due)}`
+                  : review?.next_due_at
+                    ? `На сегодня всё · дальше ${dueLabel(review.next_due_at)}`
+                    : 'Слова возвращаются, когда их пора вспомнить'}
+              </span>
             </span>
             <Icon name="chevron-right" size={20} className="faint" />
           </Link>

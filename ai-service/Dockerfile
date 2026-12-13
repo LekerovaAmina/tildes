@@ -11,6 +11,17 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libsndfile1 curl \
     && rm -rf /var/lib/apt/lists/*
 
+# apertium-kaz — морфология казахского: проверка исправлений LLM (app/morph.py). Пакета нет в Debian,
+# он в apt-репозитории Apertium (nightly; ~7 МБ + apertium, hfst, cg3)
+RUN curl -fsSL https://apertium.projectjj.com/apt/apertium-packaging.public.gpg -o /etc/apt/trusted.gpg.d/apertium.gpg \
+    && curl -fsSL https://apertium.projectjj.com/apt/apertium.pref -o /etc/apt/preferences.d/apertium.pref \
+    && echo "deb https://apertium.projectjj.com/apt/nightly $(. /etc/os-release && echo $VERSION_CODENAME) main" \
+       > /etc/apt/sources.list.d/apertium.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends apertium-kaz \
+    && rm -rf /var/lib/apt/lists/* \
+    && echo "мен алматыдан келдім" | apertium -n kaz-morph
+
 WORKDIR /app
 
 # CPU-сборка torch (~200 МБ вместо ~2.5 ГБ с CUDA). Для GPU: --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124
