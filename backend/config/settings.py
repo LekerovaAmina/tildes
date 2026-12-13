@@ -30,6 +30,9 @@ SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-dev-only-chang
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DJANGO_DEBUG', '1') == '1'
+if not DEBUG and SECRET_KEY.startswith('django-insecure'):
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured('DJANGO_SECRET_KEY не задан: на сервере впишите его в infra/env/<окружение>.env')
 
 # Через запятую, например: DJANGO_ALLOWED_HOSTS=tildes.kz,www.tildes.kz
 ALLOWED_HOSTS = [
@@ -51,6 +54,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'drf_spectacular',  # OpenAPI-схема /api/schema/ и Swagger UI /api/docs/
     'learning',
+    'speaking',  # звонки с персонажем: сценарии, ответы, разборы, согласие на запись голоса
 ]
 
 MIDDLEWARE = [
@@ -62,6 +66,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # users.last_seen_at для раздела «Онлайн» — не чаще раза в минуту
+    'learning.middleware.LastSeenMiddleware',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -139,10 +145,27 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.1/howto/static-files/
 
 STATIC_URL = 'static/'
+# Сюда collectstatic складывает файлы Django-админки и Swagger; на сервере их отдаёт nginx (infra/nginx/web.conf)
+STATIC_ROOT = os.environ.get('DJANGO_STATIC_ROOT') or str(BASE_DIR / 'staticfiles')
 
 # Загруженные медиафайлы (таблица media_files)
 MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# --- За прокси с HTTPS (infra/docker-compose.prod.yml: edge-nginx → web → core) ---
+# nginx передаёт X-Forwarded-Proto: по нему Django понимает, что запрос пришёл по https
+if os.environ.get('DJANGO_BEHIND_PROXY') == '1':
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    USE_X_FORWARDED_HOST = True
+    # Редирект http → https и HSTS делает edge-nginx (infra/nginx/edge.conf.template); в Django их не дублируем:
+    # ai-worker ходит в core по http внутри docker-сети, редирект сломал бы ему отправку результатов
+    SILENCED_SYSTEM_CHECKS = ['security.W004', 'security.W008']
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = 'DENY'
+    # HSTS ставит nginx (infra/nginx/edge.conf) — один источник, чтобы не разъехалось
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.1/ref/settings/#default-auto-field
@@ -188,5 +211,67 @@ SPECTACULAR_SETTINGS = {
     'SERVE_INCLUDE_SCHEMA': False,
     'SCHEMA_PATH_PREFIX': r'/api/',
     'COMPONENT_SPLIT_REQUEST': True,
+    # Один набор блоков урока в полях type / types / blocks — одно имя перечисления
+    'ENUM_NAME_OVERRIDES': {
+        'LessonBlockEnum': 'learning.panel_serializers.BLOCKS',
+        # Статусы урока и шага ученика (learning/path.py) — не путать со статусом публикации
+        'LessonProgressStatusEnum': 'learning.path.LESSON_STATUS_CHOICES',
+        'StepStatusEnum': 'learning.path.STEP_STATUSES',
+        'PublicationStatusEnum': 'learning.panel_serializers.STATUSES',  # черновик / на проверке / опубликован / в архиве
+        # ИИ-проверка и звонки (learning/ai.py, speaking)
+        'AiAnswerStatusEnum': 'learning.models.AiAnswer.State',
+        'AiResultStatusEnum': 'learning.ai.RESULT_STATUSES',
+        'CallStatusEnum': 'speaking.models.CallSession.State',
+        'ScenarioStatusEnum': 'speaking.serializers.SCENARIO_STATUSES',
+    },
     'SWAGGER_UI_SETTINGS': {'persistAuthorization': True},
 }
+
+# Восстановление пароля (learning/auth.py): ссылка из письма живёт 1 час
+PASSWORD_RESET_TIMEOUT = 60 * 60
+# Адрес сайта (фронтенда) — из него собирается ссылка в письме: {FRONTEND_URL}/reset?uid=…&token=…
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+
+# Почта. Без EMAIL_HOST_PASSWORD (разработка) письма печатаются в консоль сервера.
+# На сервере — Gmail SMTP: EMAIL_HOST_USER=адрес@gmail.com, EMAIL_HOST_PASSWORD=пароль приложения
+# (Google-аккаунт → Безопасность → Двухэтапная аутентификация → Пароли приложений).
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '').replace(' ', '')  # Google показывает его с пробелами
+if EMAIL_HOST_PASSWORD:
+    EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+    EMAIL_HOST = os.environ.get('EMAIL_HOST', 'smtp.gmail.com')
+    EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
+    EMAIL_USE_TLS = True
+    EMAIL_TIMEOUT = 15
+else:
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or (
+    f'Tildes <{EMAIL_HOST_USER}>' if EMAIL_HOST_USER else 'Tildes <noreply@tildes.local>')
+
+# Вход через Google (POST /api/auth/google/). OAuth Client ID типа «Web application» из Google Cloud Console.
+# Пусто — кнопка Google на сайте неактивна.
+GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '').strip()
+
+# LLM (learning/llm.py): OpenAI-совместимый прокси FreeLLMAPI — сервис llm в infra/docker-compose.yml.
+# LLM_API_KEY — общий ключ freellmapi-… со страницы Keys дашборда http://localhost:3001.
+# Пусто — LLM выключен, llm.chat() бросает LLMUnavailable.
+LLM_BASE_URL = os.environ.get('LLM_BASE_URL', 'http://localhost:3001/v1').rstrip('/')
+LLM_API_KEY = os.environ.get('LLM_API_KEY', '').strip()
+# auto — по fallback-цепочке из дашборда; также auto:fast, auto:smart или id модели (gemini-2.5-flash)
+LLM_MODEL = os.environ.get('LLM_MODEL', 'auto')
+LLM_TIMEOUT = int(os.environ.get('LLM_TIMEOUT', '60'))
+
+# ИИ-сервис (learning/ai.py): ядро кладёт задачу ai.process_answer в Celery (брокер Redis),
+# воркер ai-service выполняет её и присылает результат на POST /api/internal/ai-results/<id>/
+# с заголовком X-Internal-Key. Пустой AI_INTERNAL_KEY — приём результатов выключен (403).
+CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL') or os.environ.get('REDIS_URL', 'redis://localhost:6379/0')
+AI_QUEUE = os.environ.get('AI_QUEUE', 'ai')
+AI_INTERNAL_KEY = os.environ.get('AI_INTERNAL_KEY', '').strip()
+AI_MAX_AUDIO_MB = int(os.environ.get('AI_MAX_AUDIO_MB', '5'))
+
+# Звонки с персонажем (приложение speaking)
+# новая версия текста — спросить снова. 2026-12-llm: текст ответов на вопросы проверяет языковая модель
+VOICE_CONSENT_VERSION = os.environ.get('VOICE_CONSENT_VERSION', '2026-12-llm')
+CALL_MAX_SECONDS = 60          # предел длины одного ответа
+CALL_MAX_AUDIO_MB = int(os.environ.get('CALL_MAX_AUDIO_MB', '5'))
+CALL_AUDIO_RETENTION_DAYS = int(os.environ.get('CALL_AUDIO_RETENTION_DAYS', '90'))  # manage.py purge_call_audio

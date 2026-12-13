@@ -1,0 +1,14 @@
+{
+ "a": 0.2598,
+ "b": 1.5981,
+ "per_phone": {},
+ "model": "facebook/wav2vec2-xlsr-53-espeak-cv-ft",
+ "records": 78,
+ "rated_sounds": 201,
+ "source": "синтетика MMS-TTS — заменить калибровкой по оценкам учителя",
+ "cv_auc": 0.721,
+ "skip_letters": "і",
+ "max_false_alarm": 0.1,
+ "cv_error_recall": 0.194,
+ "cv_false_alarm": 0.094
+}

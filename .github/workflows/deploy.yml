@@ -1,0 +1,96 @@
+# Тесты на каждый push и PR; после зелёных тестов — деплой на VPS:
+#   develop → окружение test,  main → окружение prod.
+# Деплой выполняет на сервере bash infra/tildes.sh <env> deploy (git pull, бэкап базы prod, сборка, перезапуск).
+#
+# Настройка в GitHub: Settings → Environments → создать «test» и «prod» (для prod можно включить
+# Required reviewers — деплой будет ждать подтверждения). В каждом окружении — секреты:
+#   SSH_HOST         адрес VPS
+#   SSH_USER         пользователь деплоя на VPS (в группе docker)
+#   SSH_PRIVATE_KEY  приватный ключ, публичная часть — в ~/.ssh/authorized_keys этого пользователя
+#   SSH_KNOWN_HOSTS  вывод ssh-keyscan -t ed25519 <адрес VPS>
+#   DEPLOY_PATH      клон репозитория окружения на VPS, например /opt/tildes/prod
+# Деплой включается переменной репозитория DEPLOY_ENABLED=true (Settings → Secrets and variables → Actions →
+# Variables), когда сервер и секреты готовы. До этого workflow только прогоняет тесты.
+name: CI / deploy
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: tildes
+          POSTGRES_USER: tildes
+          POSTGRES_PASSWORD: tildes
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tildes" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PASSWORD: tildes
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: python manage.py makemigrations --check --dry-run
+      - run: python manage.py test learning speaking
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: npm test
+      - run: npm run build
+
+  deploy:
+    if: github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'test' }}
+    concurrency:
+      group: deploy-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - name: Деплой на VPS
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          TILDES_ENV: ${{ github.ref_name == 'main' && 'prod' || 'test' }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "$SSH_USER@$SSH_HOST" \
+            "cd '$DEPLOY_PATH' && bash infra/tildes.sh '$TILDES_ENV' deploy"

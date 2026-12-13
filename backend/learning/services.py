@@ -1,7 +1,6 @@
 """Баллы, ранги, серия дней и колода повторения — те же правила, что во фронтенде
 (frontend/src/store/progress.jsx и srs.js)."""
 
-import random
 from datetime import timedelta
 
 from django.db.models import F
@@ -114,20 +113,7 @@ def published(qs):
 
 
 # ---------- Колода повторения ----------
-
-def weight_of(progress):
-    """Новое слово = 1; каждое «ещё раз» +2; каждое «выучил» −0.5; минимум 0.3."""
-    if progress is None:
-        return 1.0
-    return max(0.3, 1 + progress.again_count * 2 - progress.learned_count * 0.5)
-
-
-def build_review_deck(words, progress_by_word, size=REVIEW_SIZE):
-    """Взвешенная выборка без возвращения: трудные слова попадают чаще."""
-    keyed = [(random.random() ** (1 / weight_of(progress_by_word.get(w.id))), w) for w in words]
-    keyed.sort(key=lambda x: x[0], reverse=True)
-    return [w for _, w in keyed[:size]]
-
+# Сроки повторения — SM-2 (learning/srs.py), колоду собирает views.cards_review по due_at.
 
 def is_hard(progress):
     return progress is not None and progress.again_count >= 2 and progress.again_count >= progress.learned_count

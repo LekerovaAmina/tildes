@@ -1,0 +1,214 @@
+# Сервер (VPS): одно окружение Tildes — prod (ветка main) или test (ветка develop).
+# Оба окружения живут на одном VPS рядом, у каждого свои база, Redis, медиа и бэкапы.
+# Снаружи их закрывает общий edge-nginx с HTTPS (docker-compose.edge.yml).
+#
+# Запуск — через infra/tildes.sh, который подставляет нужный файл окружения:
+#   bash infra/tildes.sh prod deploy      bash infra/tildes.sh test deploy
+# то же вручную:
+#   docker compose -p tildes-prod --env-file infra/env/prod.env -f infra/docker-compose.prod.yml up -d --build
+#
+# ИИ-сервисы (распознавание речи, озвучка, проверка грамматики) включаются в файле окружения: COMPOSE_PROFILES=ai
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+x-core-env: &core-env
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432"
+  REDIS_URL: redis://redis:6379/0
+  LLM_BASE_URL: http://llm:3001/v1
+  DJANGO_DEBUG: "0"
+  DJANGO_BEHIND_PROXY: "1"
+  DJANGO_STATIC_ROOT: /srv/static
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    <<: *logging
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?впишите POSTGRES_PASSWORD в infra/env/<окружение>.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    <<: *logging
+    command: ["redis-server", "--save", "", "--appendonly", "no"]  # очередь задач ИИ, хранить на диске нечего
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  core:
+    build:
+      context: ../backend
+    restart: unless-stopped
+    <<: *logging
+    command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000",
+              "--workers", "${GUNICORN_WORKERS:-3}", "--timeout", "120", "--access-logfile", "-"]
+    # Все настройки Django (почта, Google, ключи) — из файла окружения
+    env_file: env/${TILDES_ENV:?}.env
+    environment:
+      <<: *core-env
+      SEED_CONTENT: empty      # контент из content.json — только в пустую базу, правки учителей не трогаем
+      ENSURE_ADMIN: "0"        # админ по умолчанию — только в разработке
+      COLLECTSTATIC: "1"
+    volumes:
+      - media:/app/media
+      - static:/srv/static
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/levels/', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      start_period: 90s
+      retries: 5
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # Раз в сутки: удаление старых записей голоса (CALL_AUDIO_RETENTION_DAYS, по умолчанию 90 дней)
+  maintenance:
+    build:
+      context: ../backend
+    restart: unless-stopped
+    <<: *logging
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["while true; do python manage.py purge_call_audio || echo 'purge_call_audio: ошибка'; sleep 86400; done"]
+    env_file: env/${TILDES_ENV:?}.env
+    environment:
+      <<: *core-env
+    volumes:
+      - media:/app/media
+    depends_on:
+      core: { condition: service_healthy }
+
+  # Сайт: сборка React + nginx (infra/nginx/web.conf). Наружу не смотрит — только в сеть edge
+  web:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    <<: *logging
+    volumes:
+      - ./nginx/web.conf:/etc/nginx/conf.d/default.conf:ro
+      - media:/srv/media:ro
+      - static:/srv/static:ro
+    networks:
+      default:
+      edge:
+        aliases: ["tildes-${TILDES_ENV:?}-web"]
+    depends_on:
+      core: { condition: service_healthy }
+
+  # Ежедневный бэкап базы (infra/backup/): pg_dump в ${BACKUP_DIR}/<окружение> на VPS
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    <<: *logging
+    entrypoint: ["/bin/sh", "/scripts/backup-loop.sh"]
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:?}
+      PGUSER: ${POSTGRES_USER:?}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      TZ: ${BACKUP_TZ:-Asia/Almaty}
+      BACKUP_TIME: ${BACKUP_TIME:-03:30}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_KEEP_WEEKS: ${BACKUP_KEEP_WEEKS:-8}
+      BACKUP_PREFIX: tildes-${TILDES_ENV:?}
+    volumes:
+      - ./backup:/scripts:ro
+      - ${BACKUP_DIR:-/var/backups/tildes}/${TILDES_ENV:?}:/backups
+    depends_on:
+      db: { condition: service_healthy }
+
+  # LLM-прокси (подсказки и разбор ответов). Дашборд — только через SSH-туннель: ssh -L 3001:127.0.0.1:<порт> …
+  llm:
+    image: ghcr.io/tashfeenahmed/freellmapi:latest
+    restart: unless-stopped
+    <<: *logging
+    environment:
+      ENCRYPTION_KEY: ${LLM_ENCRYPTION_KEY:?впишите LLM_ENCRYPTION_KEY в infra/env/<окружение>.env}
+      PORT: "3001"
+    volumes:
+      - llmdata:/app/server/data
+    ports:
+      - "127.0.0.1:${LLM_DASHBOARD_PORT:-3001}:3001"
+
+  # --- ИИ (COMPOSE_PROFILES=ai): распознавание речи, оценка звуков, озвучка вопросов, грамматика ---
+  ai-worker:
+    build:
+      context: ../ai-service
+    profiles: ["ai"]
+    restart: unless-stopped
+    <<: *logging
+    command: ["celery", "-A", "app.worker", "worker", "-Q", "ai", "-c", "1", "--loglevel=info"]
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CORE_URL: http://core:8000
+      AI_INTERNAL_KEY: ${AI_INTERNAL_KEY:?впишите AI_INTERNAL_KEY в infra/env/<окружение>.env}
+      ASR_MODELS: ${ASR_MODELS:-wav2vec2-xlsr-kk}
+      ASR_DEVICE: cpu
+      LLM_PROVIDER: ${LLM_PROVIDER:-local,proxy}
+      OLLAMA_URL: http://ollama:11434
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-gemma3:4b}
+      LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-90}
+      LLM_BASE_URL: http://llm:3001/v1
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-auto}
+      PHONEME_SCORING: ${PHONEME_SCORING:-1}
+      PHONEME_MODEL: ${PHONEME_MODEL:-facebook/wav2vec2-xlsr-53-espeak-cv-ft}
+      # MMS-TTS — CC-BY-NC 4.0 (некоммерческая). Для платного сервиса — другая VITS-модель
+      TTS_MODEL: ${TTS_MODEL:-facebook/mms-tts-kaz}
+    volumes:
+      - hfmodels:/models
+    healthcheck:
+      disable: true
+    depends_on:
+      redis: { condition: service_healthy }
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    restart: unless-stopped
+    <<: *logging
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ollama:/root/.ollama
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${LOCAL_LLM_MODEL:-gemma3:4b}"]
+    depends_on:
+      - ollama
+    restart: on-failure
+
+networks:
+  # Общая сеть с edge-nginx. Создаётся один раз: docker network create tildes-edge
+  edge:
+    name: tildes-edge
+    external: true
+
+volumes:
+  pgdata:
+  media:
+  static:
+  llmdata:
+  hfmodels:
+  ollama:

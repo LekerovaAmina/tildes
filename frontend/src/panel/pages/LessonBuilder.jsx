@@ -10,6 +10,7 @@ export default function LessonBuilder() {
   const navigate = useNavigate()
   const { data: lesson, setData, error, reload } = useLoad(() => panelApi.lesson(id), [id])
   const level = useLoad(() => (lesson ? panelApi.modules(lesson.level.code) : Promise.resolve(null)), [lesson?.level.code])
+  const scenario = useLoad(() => panelApi.scenario(id), [id])
   const [form, setForm] = useState(null)
   const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -199,7 +200,7 @@ export default function LessonBuilder() {
           <div className="p-card-head">
             <div>
               <h2>Блоки урока</h2>
-              <p className="p-muted">Ученик проходит их сверху вниз. Порядок — перетаскиванием</p>
+              <p className="p-muted">Ученик проходит их сверху вниз. Порядок — перетаскиванием, звонок всегда в конце</p>
             </div>
             <button className="p-btn p-btn-primary" onClick={() => setAdding(true)} disabled={!missing.length}>
               <Icon name="plus" size={18} /> Добавить блок
@@ -229,6 +230,22 @@ export default function LessonBuilder() {
                 </button>
               </div>
             ))}
+            {/* Звонок с персонажем — всегда последний: им урок заканчивается */}
+            <div className="p-block p-block-call">
+              <span className="p-grip" />
+              <span className="p-block-num">{lesson.blocks.length + 1}</span>
+              <span className="p-block-icon">
+                <Icon name="phone" size={18} />
+              </span>
+              <span className="p-block-body">
+                <b>Звонок · с персонажем</b>
+                <small className="p-muted">{callSummary(scenario.data)}</small>
+              </span>
+              {scenario.data?.exists && <Badge status={scenario.data.status} />}
+              <Link to={`/admin/lessons/${id}/scenario`} className={`p-btn p-btn-sm${scenario.data && !scenario.data.exists ? ' p-btn-primary' : ''}`}>
+                <Icon name={scenario.data?.exists ? 'pen' : 'plus'} size={14} /> {scenario.data?.exists ? 'Редактировать' : 'Создать сценарий'}
+              </Link>
+            </div>
             {missing.length > 0 && (
               <button className="p-block-empty" onClick={() => setAdding(true)}>
                 {missingText(missing)} — нажмите «Добавить блок»
@@ -294,6 +311,15 @@ export default function LessonBuilder() {
       )}
     </>
   )
+}
+
+// Строка под «Звонок с персонажем»: что ученик получит в конце урока
+function callSummary(sc) {
+  if (!sc) return 'Загружаем…'
+  if (!sc.exists) return 'Сценария нет — ученик получит учебный звонок без проверки'
+  const who = sc.characters.find((c) => c.id === sc.character_id)?.name
+  const n = sc.steps.length
+  return `${who ? who + ' · ' : ''}${n} ${n % 10 === 1 && n % 100 !== 11 ? 'реплика' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'реплики' : 'реплик'} · ответы проверяет ИИ`
 }
 
 const editorPath = (lessonId, type) => `/admin/lessons/${lessonId}/${BLOCKS[type].path}`

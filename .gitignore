@@ -9,3 +9,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Сервер: настоящие файлы окружений (шаблоны — infra/env/*.env.example) и статика Django
+infra/env/*.env
+backend/staticfiles/

@@ -33,8 +33,11 @@ export function AuthProvider({ children }) {
 
   const actions = useMemo(
     () => ({
+      // Обновлённый пользователь из ответа сервера (например, PATCH /api/me/)
+      setUser: (user) => setState((s) => (s.status === 'user' ? { ...s, user } : s)),
       login: async (email, password) => signIn(await api.login(email, password)),
       register: async (email, password, name) => signIn(await api.register({ email, password, name })),
+      google: async (idToken) => signIn(await api.google(idToken)),
       logout: async () => {
         await api.logout().catch(() => {}) // токен уже недействителен — всё равно выходим
         setState({ status: 'guest', user: null })

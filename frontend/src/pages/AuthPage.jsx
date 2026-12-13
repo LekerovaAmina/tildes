@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { errorText } from '../api/client.js'
+import GoogleButton from '../components/GoogleButton.jsx'
 import Icon from '../components/Icon.jsx'
 import { Logo } from '../components/StudentLayout.jsx'
 import { Button, Field } from '../components/ui.jsx'
@@ -58,7 +59,7 @@ function strength(pw) {
 export default function AuthPage() {
   const [params] = useSearchParams()
   const isRegister = params.get('mode') === 'register'
-  const { status, user, login, register } = useAuth()
+  const { status, user, login, register, google } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -69,7 +70,6 @@ export default function AuthPage() {
   const [agree, setAgree] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [googleNote, setGoogleNote] = useState(false)
 
   const after = (u) => {
     const from = location.state?.from
@@ -94,6 +94,19 @@ export default function AuthPage() {
     }
   }
 
+  const onGoogle = async (idToken) => {
+    setError('')
+    setBusy(true)
+    try {
+      const res = await google(idToken)
+      navigate(after(res.user), { replace: true })
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const s = strength(password)
 
   return (
@@ -103,17 +116,7 @@ export default function AuthPage() {
         <p className="muted">{isRegister ? 'Начните с уровня B2 — первые уроки уже ждут.' : 'Рады видеть снова! Продолжим с того места, где вы остановились.'}</p>
       </div>
 
-      <Button kind="google" size="l" block type="button" onClick={() => setGoogleNote(true)}>
-        {isRegister ? 'Регистрация через Google' : 'Войти через Google'}
-      </Button>
-      {googleNote && (
-        <div className="demo-note">
-          <span className="demo-tag">Демо</span>
-          <span>
-            Вход через Google появится после подключения OAuth на сервере. <span className="demo-task">План: задача 4</span>
-          </span>
-        </div>
-      )}
+      <GoogleButton mode={isRegister ? 'signup' : 'signin'} onCredential={onGoogle} disabled={busy} />
       <div className="auth-divider">или по email</div>
 
       <form className="col" onSubmit={submit} noValidate>

@@ -19,7 +19,8 @@ import CardsEditor from './panel/pages/CardsEditor.jsx'
 import GrammarEditor from './panel/pages/GrammarEditor.jsx'
 import TextQuizEditor from './panel/pages/TextQuizEditor.jsx'
 import Placeholder from './panel/pages/Placeholder.jsx'
-import { AiQueue, Audit, Online, Scenarios, Users } from './panel/pages/People.jsx'
+import ScenarioEditor, { ScenarioList } from './panel/pages/ScenarioEditor.jsx'
+import { AiQueue, Audit, Online, Users } from './panel/pages/People.jsx'
 
 // Маршруты UI v2 (Figma «Tildes — UI/UX v2»).
 
@@ -43,13 +44,13 @@ export default function App() {
         <Route path="/forgot" element={<ForgotPassword />} />
         <Route path="/reset" element={<ResetPassword />} />
 
-        {/* Админ-панель и кабинет учителя — только admin / editor */}
+        {/* Админ-панель и кабинет учителя — только admin / teacher; «Пользователи», «Онлайн», «Журнал» — только admin (PanelLayout) */}
         <Route path="/admin" element={<PanelLayout />}>
           <Route index element={<Dashboard />} />
           <Route path="online" element={<Online />} />
           <Route path="users" element={<Users />} />
           <Route path="audit" element={<Audit />} />
-          <Route path="scenarios" element={<Scenarios />} />
+          <Route path="scenarios" element={<ScenarioList />} />
           <Route path="ai" element={<AiQueue />} />
           <Route path="levels" element={<Levels />} />
           <Route path="levels/:code" element={<Levels />} />
@@ -57,6 +58,7 @@ export default function App() {
           <Route path="lessons/:id/cards" element={<CardsEditor />} />
           <Route path="lessons/:id/grammar" element={<GrammarEditor />} />
           <Route path="lessons/:id/text" element={<TextQuizEditor />} />
+          <Route path="lessons/:id/scenario" element={<ScenarioEditor />} />
           <Route path="listening" element={<Placeholder section="listening" />} />
           <Route path="speaking" element={<Placeholder section="speaking" />} />
           <Route path="writing" element={<Placeholder section="writing" />} />

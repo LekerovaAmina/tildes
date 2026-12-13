@@ -23,4 +23,12 @@ export default defineConfig({
       '/media': API_TARGET,
     },
   },
+  // Юнит-тесты компонентов: npm test (Vitest + Testing Library, браузер — jsdom).
+  // Сквозные тесты Playwright лежат в e2e/ и запускаются отдельно: npm run e2e
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./src/test/setup.js'],
+    include: ['src/**/*.test.{js,jsx}'],
+    css: false,
+  },
 })

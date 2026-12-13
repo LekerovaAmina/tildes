@@ -12,5 +12,6 @@ python3 -m venv .venv
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py load_content
+python manage.py load_scenarios  # демо-сценарии звонков
 python manage.py ensure_admin  # admin@admin.com / admin123 — только для разработки
 echo "Готово! Запуск: ./run.sh   Админка: admin@admin.com / admin123"

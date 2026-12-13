@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { api, errorText } from '../api/client.js'
 import Icon from '../components/Icon.jsx'
 import { TopBar } from '../components/StudentLayout.jsx'
-import { Avatar, Badge, Button, DemoNote, Field, Progress, Stat } from '../components/ui.jsx'
+import { Avatar, Badge, Button, Field, Progress, Stat } from '../components/ui.jsx'
 import { useAuth } from '../store/auth.jsx'
 import { useContent } from '../store/content.jsx'
-import { REGIONS } from '../store/demo.js'
 import { rankOf, streakOf, useProgress } from '../store/progress.jsx'
+import { REGION_OPTIONS, regionLabel } from '../store/regions.js'
 
-// Figma «Ученик · Профиль»: личные данные (с регионом), статистика, активность, безопасность.
-// Имя сохраняется на сервере; регион пока в браузере — поле region в users появится в задаче 2.
-
-const regionKey = (uid) => `tildes-region-${uid}`
+// Figma «Ученик · Профиль»: личные данные (имя, уровень, регион), статистика, активность, безопасность.
+// Сохранение — PATCH /api/me/ (backend/learning/auth.py).
 
 function Heat({ days }) {
   const set = new Set(days)
@@ -40,31 +39,35 @@ function Heat({ days }) {
 }
 
 export default function Profile() {
-  const { user, logout } = useAuth()
+  const { user, logout, setUser } = useAuth()
   const navigate = useNavigate()
-  const { allWords } = useContent()
-  const { name, points, wordStats, activeDays, completedCardTopics, setName, reset } = useProgress()
+  const { allWords, levels } = useContent()
+  const { name, points, wordStats, activeDays, completedCardTopics, applyProfile, reset } = useProgress()
   const rank = rankOf(points)
   const learned = useMemo(() => allWords.filter((w) => wordStats[w.id]?.learned).length, [allWords, wordStats])
 
   const [draft, setDraft] = useState(name)
-  const [region, setRegion] = useState(() => localStorage.getItem(regionKey(user.id)) || 'Алматы')
+  const [region, setRegion] = useState(user.region || '')
+  const [level, setLevel] = useState((user.level || 'B2').toUpperCase())
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   useEffect(() => setDraft(name), [name])
+  // Выбрать можно только опубликованные уровни (и текущий, даже если он скрыт)
+  const levelOptions = levels.filter((l) => l.available || l.id.toUpperCase() === level)
 
   const save = async (e) => {
     e.preventDefault()
     setSaving(true)
+    setError('')
     try {
-      if (draft.trim() !== name) await setName(draft.trim())
-      try {
-        localStorage.setItem(regionKey(user.id), region)
-      } catch {
-        /* приватный режим */
-      }
+      const { user: fresh } = await api.updateMe({ name: draft.trim(), level, region })
+      setUser(fresh)
+      applyProfile({ name: fresh.name, level: fresh.level })
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
+    } catch (err) {
+      setError(errorText(err))
     } finally {
       setSaving(false)
     }
@@ -91,9 +94,11 @@ export default function Profile() {
               <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                 <Badge tone="violet">Уровень {(user.level || 'b2').toUpperCase()}</Badge>
                 <Badge tone="amber">{rank.title}</Badge>
-                <Badge tone="neutral">
-                  <Icon name="pin" size={12} /> {region}
-                </Badge>
+                {user.region && (
+                  <Badge tone="neutral">
+                    <Icon name="pin" size={12} /> {user.region_label || regionLabel(user.region)}
+                  </Badge>
+                )}
               </div>
             </div>
           </div>
@@ -106,14 +111,25 @@ export default function Profile() {
             <div className="form-grid">
               <Field label="Имя" icon="user" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={60} />
               <Field label="Email" icon="mail" value={user.email} disabled hint="Email нельзя изменить" />
+              <Field label="Уровень" icon="layers" select value={level} onChange={(e) => setLevel(e.target.value)}>
+                {levelOptions.length === 0 && <option value={level}>{level}</option>}
+                {levelOptions.map((l) => (
+                  <option key={l.id} value={l.id.toUpperCase()}>
+                    {l.id.toUpperCase()} · {l.ru}
+                  </option>
+                ))}
+              </Field>
               <Field label="Регион" icon="pin" select value={region} onChange={(e) => setRegion(e.target.value)}>
-                {REGIONS.map((r) => (
-                  <option key={r}>{r}</option>
+                <option value="">Не указан</option>
+                {REGION_OPTIONS.map((r) => (
+                  <option key={r.code} value={r.code}>
+                    {r.label}
+                  </option>
                 ))}
               </Field>
               <Field label="Дата регистрации" icon="calendar" value={user.date_joined ? new Date(user.date_joined).toLocaleDateString('ru') : '—'} disabled />
             </div>
-            <DemoNote task="задача 2">Регион пока сохраняется только в браузере — поле появится на сервере.</DemoNote>
+            {error && <p className="error-text">{error}</p>}
             <div className="player-foot">
               <Button size="m" type="submit" disabled={saving}>
                 {saving ? 'Сохраняем…' : 'Сохранить'}
@@ -143,11 +159,8 @@ export default function Profile() {
               <span className="grow">
                 <b>Google</b>
                 <br />
-                <span className="t-small muted">Не подключён · появится в задаче 4</span>
+                <span className="t-small muted">Можно входить через Google с тем же email — {user.email}</span>
               </span>
-              <Button kind="secondary" disabled>
-                Подключить
-              </Button>
             </div>
             <div className="danger-box">
               <Icon name="trash" size={18} />

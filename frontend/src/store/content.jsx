@@ -46,7 +46,8 @@ export function ContentProvider({ children }) {
       ...state,
       reload: load,
       getModule: (id) => byId.get(Number(id)),
-      allWords: state.modules.flatMap((m) => m.words),
+      // слово из общего словаря может быть в нескольких темах — считаем его один раз
+      allWords: [...new Map(state.modules.flatMap((m) => m.words).map((w) => [w.id, w])).values()],
     }
   }, [state, load])
 

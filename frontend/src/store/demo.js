@@ -1,29 +1,9 @@
 // Демо-данные для экранов, у которых ещё нет API.
 // Каждый экран с этими данными помечен плашкой «Демо» и номером задачи из плана (docs/PLAN_SOLO.md).
+import { REGION_OPTIONS } from './regions.js'
 
-export const REGIONS = [
-  'Астана',
-  'Алматы',
-  'Шымкент',
-  'Абайская область',
-  'Акмолинская область',
-  'Актюбинская область',
-  'Алматинская область',
-  'Атырауская область',
-  'Восточно-Казахстанская область',
-  'Жамбылская область',
-  'Жетысуская область',
-  'Западно-Казахстанская область',
-  'Карагандинская область',
-  'Костанайская область',
-  'Кызылординская область',
-  'Мангистауская область',
-  'Павлодарская область',
-  'Северо-Казахстанская область',
-  'Туркестанская область',
-  'Улытауская область',
-  'Другая страна',
-]
+// Названия регионов для демо-экранов админ-панели
+export const REGIONS = REGION_OPTIONS.map((r) => r.label)
 
 // Персонаж звонка — имя и образ ещё уточняются (ТЗ, открытый вопрос В5)
 export const CHARACTER = { name: 'Әсем', letter: 'Ә', note: 'персонаж-собеседник · имя и образ уточняются' }
@@ -92,15 +72,3 @@ export const DEMO_REPORT = {
     ['і', true],
   ],
 }
-
-// Пользователи для админки (API /api/panel/users/ — задача 9)
-export const DEMO_USERS = [
-  { id: 1, name: 'Ерлан Бекұлы', email: 'erlan.b@mail.kz', role: 'student', level: 'B2', points: 2830, region: 'Алматы', online: true, seen: 'сейчас', joined: '02.10.2026', where: 'Звонок · урок 1.2' },
-  { id: 2, name: 'Айгүл Серікова', email: 'aigul@mail.kz', role: 'student', level: 'B2', points: 1240, region: 'Алматы', online: true, seen: '1 мин', joined: '12.10.2026', where: 'Карточки · урок 1.2' },
-  { id: 3, name: 'Габит С.', email: 'gabit@tildes.kz', role: 'teacher', level: '—', points: 0, region: 'Астана', online: true, seen: '2 мин', joined: '29.10.2026', where: 'Конструктор · урок 2.1' },
-  { id: 4, name: 'Дана Каримова', email: 'dana.k@mail.kz', role: 'student', level: 'B2', points: 2410, region: 'Астана', online: true, seen: '1 мин', joined: '03.10.2026', where: 'Повторение · 18 слов' },
-  { id: 5, name: 'Нурсултан Е.', email: 'nursultan@mail.kz', role: 'student', level: 'A1', points: 140, region: 'Алматы', online: false, seen: '3 ч назад', joined: '09.11.2026', where: '' },
-  { id: 6, name: 'Мадина Сейіт', email: 'madina.s@mail.kz', role: 'student', level: 'B2', points: 1960, region: 'Шымкент', online: true, seen: '3 мин', joined: '05.10.2026', where: 'Тест · урок 1.1' },
-  { id: 7, name: 'Амина Лекерова', email: 'amina@tildes.kz', role: 'admin', level: '—', points: 0, region: 'Алматы', online: false, seen: '10 мин назад', joined: '29.10.2026', where: '' },
-  { id: 8, name: 'Тимур А.', email: 'timur.a@mail.kz', role: 'student', level: 'B1', points: 1812, region: 'Астана', online: false, seen: 'вчера', joined: '14.10.2026', where: '' },
-]

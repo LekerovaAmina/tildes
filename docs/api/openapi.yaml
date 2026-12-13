@@ -5,6 +5,179 @@ info:
   description: 'API приложения Tildes: обучение казахскому языку и админ-панель контента.
     Авторизация — заголовок `Authorization: Token <token>` (получить: POST /api/auth/login/).'
 paths:
+  /api/ai/answers/:
+    post:
+      operationId: ai_answers_create
+      description: Создаёт задачу ai.process_answer в очереди ИИ-сервиса и сразу возвращает
+        её со статусом `pending`. Результат — GET /api/ai/answers/{id}/. Устный ответ
+        — multipart с полем audio, письменный — поле text.
+      summary: Отправить ответ на проверку ИИ
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      tags:
+      - ai
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AiAnswerCreateRequest'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiAnswerCreateRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiAnswer'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/ai/answers/{id}/:
+    get:
+      operationId: ai_answers_retrieve
+      summary: Статус и результат проверки
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - ai
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiAnswer'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/auth/google/:
+    get:
+      operationId: auth_google_retrieve
+      summary: Настройки кнопки Google
+      tags:
+      - auth
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleConfig'
+          description: ''
+    post:
+      operationId: auth_google_create
+      description: Проверяет id_token библиотекой google-auth. Если пользователь с
+        таким email есть — вход в его аккаунт (200), иначе создаётся новый аккаунт
+        без пароля (201). Если передан X-Device-Id, анонимный прогресс устройства
+        переходит в новый аккаунт.
+      summary: Вход или регистрация через Google
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: Идентификатор устройства анонимного пользователя
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleLoginRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/GoogleLoginRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/GoogleLoginRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleLoginResponse'
+          description: ''
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleLoginResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Токен не прошёл проверку или email не подтверждён
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Аккаунт отключён
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Слишком много попыток с этого IP (AUTH_THROTTLE_RATE)
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: GOOGLE_CLIENT_ID не задан на сервере
   /api/auth/login/:
     post:
       operationId: auth_login_create
@@ -103,6 +276,103 @@ paths:
               schema:
                 $ref: '#/components/schemas/Detail'
           description: Нет заголовка Authorization или токен недействителен
+  /api/auth/password/reset/:
+    post:
+      operationId: auth_password_reset_create
+      description: Если пользователь с таким email есть, отправляет письмо со ссылкой
+        {FRONTEND_URL}/reset?uid=…&token=… (срок 1 час). Ответ одинаковый, есть такой
+        email или нет, — чтобы по API нельзя было проверить, зарегистрирован ли адрес.
+      summary: 'Забыли пароль: отправить письмо со ссылкой'
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                КороткийПароль:
+                  value:
+                    password:
+                    - Введённый пароль слишком короткий.
+                  summary: Короткий пароль
+          description: 'Ошибка в полях: {"<поле>": ["сообщение", ...]}'
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Слишком много попыток с этого IP (AUTH_THROTTLE_RATE)
+  /api/auth/password/reset/confirm/:
+    post:
+      operationId: auth_password_reset_confirm_create
+      description: Проверяет uid и token из ссылки, задаёт новый пароль и удаляет
+        все токены входа (выход на всех устройствах). Ссылка одноразовая.
+      summary: Задать новый пароль по ссылке из письма
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                СсылкаУстарела:
+                  value:
+                    detail: Ссылка недействительна или устарела. Запросите новую.
+                  summary: Ссылка устарела
+                КороткийПароль:
+                  value:
+                    password:
+                    - Введённый пароль слишком короткий.
+                  summary: Короткий пароль
+          description: Ссылка недействительна или пароль не подходит
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Слишком много попыток с этого IP (AUTH_THROTTLE_RATE)
   /api/auth/register/:
     post:
       operationId: auth_register_create
@@ -156,61 +426,823 @@ paths:
               schema:
                 $ref: '#/components/schemas/Detail'
           description: Слишком много попыток с этого IP (AUTH_THROTTLE_RATE)
+  /api/calls/:
+    get:
+      operationId: calls_list
+      summary: Мои звонки
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      tags:
+      - speaking
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CallList'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+    post:
+      operationId: calls_create
+      summary: Начать звонок
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      tags:
+      - speaking
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CallCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CallCreateRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallSession'
+          description: ''
+        '403':
+          description: Нет согласия на запись голоса (code=consent_required)
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/calls/{id}/:
+    get:
+      operationId: calls_retrieve
+      summary: Звонок
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - speaking
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallSession'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/calls/{id}/answers/:
+    post:
+      operationId: calls_answers_create
+      description: 'multipart: step_id, audio (≤ 60 с и ≤ 5 МБ), duration_s (для webm/ogg/mp3;
+        у WAV длительность считается на сервере). Запись уходит в очередь проверки
+        ИИ — ответ 202 сразу. Повтор шага заменяет прежнюю запись.'
+      summary: Загрузить ответ на шаг
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - speaking
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AnswerUploadRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnswerAccepted'
+          description: ''
+        '403':
+          description: Нет согласия на запись голоса (code=consent_required)
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '409':
+          description: Звонок уже завершён
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/calls/{id}/finish/:
+    post:
+      operationId: calls_finish_create
+      summary: Завершить звонок
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - speaking
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallReport'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/calls/{id}/report/:
+    get:
+      operationId: calls_report_retrieve
+      description: 200 — разбор готов; 202 — ещё не все ответы проверены ИИ (status=pending),
+        запросите позже.
+      summary: Разбор звонка
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - speaking
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallReport'
+          description: ''
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallReport'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '409':
+          description: Звонок не завершён
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
   /api/cards/answer/:
     post:
       operationId: cards_answer_create
+      summary: Ответ по карточке
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
       tags:
       - cards
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardAnswerRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CardAnswerRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CardAnswerRequest'
+        required: true
       security:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardAnswerResponse'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
   /api/cards/complete/:
     post:
       operationId: cards_complete_create
+      description: module_id — тема (баллы за первое/повторное прохождение); null
+        или без поля — «Повторение».
+      summary: Колода пройдена
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
       tags:
       - cards
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardCompleteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CardCompleteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CardCompleteRequest'
       security:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardCompleteResponse'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
   /api/cards/review/:
     get:
-      operationId: cards_review_retrieve
-      description: 'Колода «Повторение»: слова из пройденных тем, трудные — чаще.'
+      operationId: cards_review_list
+      description: 'Колода «Повторение» по SM-2: слова, срок которых пришёл (due_at
+        ≤ сейчас), самые просроченные — первыми.'
+      summary: Колода «Повторение»
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: query
+        name: size
+        schema:
+          type: integer
+        description: Размер колоды, 1–100 (по умолчанию REVIEW_SIZE)
       tags:
       - cards
       security:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReviewCard'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/cards/review/summary/:
+    get:
+      operationId: cards_review_summary_retrieve
+      description: due — к повторению сейчас; next_due_at — ближайший будущий срок,
+        next_count — сколько слов наступает в тот же день.
+      summary: Сколько слов ждёт повторения
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      tags:
+      - cards
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewSummary'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/internal/ai-results/{id}/:
+    post:
+      operationId: internal_ai_results_create
+      description: Вызывает только воркер ai-service. Повторная доставка уже проверенного
+        ответа ничего не меняет.
+      summary: Результат проверки от ИИ-сервиса
+      parameters:
+      - in: header
+        name: X-Internal-Key
+        schema:
+          type: string
+        description: общий секрет ядра и ИИ-сервиса (AI_INTERNAL_KEY)
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - internal
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiResultRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiAnswer'
+          description: ''
+        '403':
+          description: Неверный X-Internal-Key
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+  /api/internal/tts-results/{id}/:
+    post:
+      operationId: internal_tts_results_create
+      description: Вызывает только воркер ai-service. Озвучка устаревшего текста не
+        сохраняется (accepted=false).
+      summary: Озвучка реплики от ИИ-сервиса
+      parameters:
+      - in: header
+        name: X-Internal-Key
+        schema:
+          type: string
+        description: общий секрет ядра и ИИ-сервиса (AI_INTERNAL_KEY)
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - internal
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TtsResultRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TtsAccepted'
+          description: ''
+        '403':
+          description: Неверный X-Internal-Key
+        '404':
+          description: Шаг удалён
   /api/leaderboard/:
     get:
       operationId: leaderboard_retrieve
+      description: Ученики по баллам (при равенстве — кто раньше зарегистрировался).
+        `me` — место текущего пользователя в этом же рейтинге, даже если он не попал
+        в `top`; null — пользователь не участвует (учитель, админ, другой регион или
+        неизвестен).
+      summary: Рейтинг
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: query
+        name: limit
+        schema:
+          type: integer
+        description: Сколько строк в top, 1–100, по умолчанию 100
+      - in: query
+        name: region
+        schema:
+          type: string
+          enum:
+          - abai
+          - akmola
+          - aktobe
+          - almaty
+          - almaty_region
+          - astana
+          - atyrau
+          - east_kz
+          - karaganda
+          - kostanay
+          - kyzylorda
+          - mangystau
+          - north_kz
+          - other
+          - pavlodar
+          - shymkent
+          - turkestan
+          - ulytau
+          - west_kz
+          - zhambyl
+          - zhetysu
+        description: Только ученики этого региона
       tags:
       - leaderboard
       security:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Leaderboard'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/lessons/{id}/:
+    get:
+      operationId: lessons_retrieve
+      description: Закрытый урок ученику не отдаётся (403). Черновик ученику не виден
+        (404).
+      summary: 'Урок: шаги и материал'
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - path
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LessonDetail'
+          description: ''
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LessonLocked'
+          description: 'Урок закрыт: предыдущий не пройден'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/lessons/{id}/scenario/:
+    get:
+      operationId: lessons_scenario_retrieve
+      summary: Сценарий звонка урока
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - speaking
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentScenario'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+  /api/lessons/{id}/steps/{block_id}/complete/:
+    post:
+      operationId: lessons_steps_complete_create
+      description: 'Шаги проходятся по порядку: если предыдущий шаг не пройден или
+        урок закрыт — 400. Повторный вызов для пройденного шага ничего не меняет.'
+      summary: Шаг урока пройден
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: path
+        name: block_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - path
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepCompleteResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepRefused'
+          description: Предыдущий шаг не пройден или урок закрыт
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
   /api/levels/:
     get:
-      operationId: levels_retrieve
+      operationId: levels_list
+      summary: Уровни
       tags:
       - levels
       security:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Level'
+          description: ''
   /api/levels/{code}/content/:
     get:
       operationId: levels_content_retrieve
       description: Весь контент уровня одним запросом — фронтенд грузит его при старте.
+      summary: Весь контент уровня
       parameters:
       - in: path
         name: code
@@ -223,10 +1255,21 @@ paths:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LevelContent'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
   /api/levels/{code}/modules/:
     get:
-      operationId: levels_modules_retrieve
+      operationId: levels_modules_list
+      summary: Темы уровня
       parameters:
       - in: path
         name: code
@@ -239,10 +1282,137 @@ paths:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ModuleShort'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+  /api/levels/{code}/path/:
+    get:
+      operationId: levels_path_retrieve
+      description: Модули и уроки уровня по порядку со статусом урока для текущего
+        пользователя.
+      summary: Путь по урокам уровня
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: path
+        name: code
+        schema:
+          type: string
+        required: true
+      tags:
+      - path
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LevelPath'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/me/:
+    get:
+      operationId: me_retrieve
+      summary: Профиль текущего пользователя
+      tags:
+      - me
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет заголовка Authorization или токен недействителен
+    patch:
+      operationId: me_partial_update
+      summary: 'Изменить профиль: имя, уровень, регион'
+      tags:
+      - me
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedMeUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedMeUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedMeUpdateRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                НетУровня:
+                  value:
+                    level:
+                    - Такого уровня нет.
+                  summary: Нет уровня
+          description: 'Ошибка в полях: {"<поле>": ["сообщение", ...]}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет заголовка Authorization или токен недействителен
   /api/modules/{id}/:
     get:
       operationId: modules_retrieve
+      summary: Тема целиком
       parameters:
       - in: path
         name: id
@@ -255,11 +1425,30 @@ paths:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleDetail'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
   /api/modules/{id}/quiz/:
     post:
       operationId: modules_quiz_create
+      description: answers — индексы выбранных вариантов по порядку вопросов (null
+        — без ответа). Баллы начисляются только за улучшение лучшего результата.
+      summary: Отправить тест темы
       parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
       - in: path
         name: id
         schema:
@@ -267,24 +1456,103 @@ paths:
         required: true
       tags:
       - modules
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuizSubmitRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/QuizSubmitRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/QuizSubmitRequest'
+        required: true
       security:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuizSubmitResponse'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/panel/ai/:
+    get:
+      operationId: panel_ai_retrieve
+      description: 'Сводка за сегодня и последние звонки: что в очереди, что проверено,
+        где ошибки.'
+      summary: Очередь ИИ-проверки звонков
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelAiQueue'
+          description: ''
   /api/panel/dashboard/:
     get:
       operationId: panel_dashboard_retrieve
+      description: activity (активность учеников) и recent (журнал действий) — только
+        для администратора; учителю эти поля не приходят.
+      summary: Дашборд
+      parameters:
+      - in: query
+        name: level
+        schema:
+          type: string
+        description: Код уровня для статистики, по умолчанию B2
       tags:
       - panel
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelDashboard'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
   /api/panel/lessons/{id}/:
     get:
       operationId: panel_lessons_retrieve
+      summary: Урок
       parameters:
       - in: path
         name: id
@@ -297,9 +1565,88 @@ paths:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonDetail'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
     patch:
       operationId: panel_lessons_partial_update
+      summary: Изменить урок
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelLessonUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelLessonUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelLessonUpdateRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
+    delete:
+      operationId: panel_lessons_destroy
+      summary: Удалить урок
       parameters:
       - in: path
         name: id
@@ -312,25 +1659,33 @@ paths:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
-    delete:
-      operationId: panel_lessons_destroy
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - panel
-      security:
-      - tokenAuth: []
-      responses:
-        '204':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/lessons/{id}/blocks/:
     post:
       operationId: panel_lessons_blocks_create
+      summary: Добавить блок
       parameters:
       - in: path
         name: id
@@ -339,16 +1694,58 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelBlockAddRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelBlockAddRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelBlockAddRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
-        '200':
-          description: No response body
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/lessons/{id}/blocks/{block}/:
     delete:
       operationId: panel_lessons_blocks_destroy
       description: Удаляет блок вместе с его содержимым (слова, правило, текст или
         тест урока).
+      summary: Удалить блок
       parameters:
       - in: path
         name: block
@@ -365,11 +1762,41 @@ paths:
       security:
       - tokenAuth: []
       responses:
-        '204':
-          description: No response body
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/lessons/{id}/blocks/reorder/:
     post:
       operationId: panel_lessons_blocks_reorder_create
+      summary: Порядок блоков
       parameters:
       - in: path
         name: id
@@ -378,14 +1805,49 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelBlocksReorderRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelBlocksReorderRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelBlocksReorderRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonDetail'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/lessons/{id}/grammar/:
     get:
       operationId: panel_lessons_grammar_retrieve
+      summary: Грамматика урока
       parameters:
       - in: path
         name: id
@@ -398,9 +1860,32 @@ paths:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonGrammar'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
     put:
       operationId: panel_lessons_grammar_update
+      summary: Сохранить грамматику
       parameters:
       - in: path
         name: id
@@ -409,11 +1894,52 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelGrammarWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelGrammarWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelGrammarWriteRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonGrammar'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/lessons/{id}/publish/:
     post:
       operationId: panel_lessons_publish_create
@@ -432,6 +1958,10 @@ paths:
       - tokenAuth: []
       responses:
         '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonDetail'
           description: Урок опубликован — подробности урока, как в GET /api/panel/lessons/{id}/
         '400':
           content:
@@ -454,16 +1984,161 @@ paths:
                   summary: Не готов
           description: Урок не готов к публикации
         '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
           description: Нет токена или токен недействителен
         '403':
-          description: Пользователь не admin / editor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
         '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
           description: Урок не найден
+  /api/panel/lessons/{id}/scenario/:
+    get:
+      operationId: panel_lessons_scenario_retrieve
+      summary: Сценарий звонка урока
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelScenario'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
+    put:
+      operationId: panel_lessons_scenario_update
+      summary: Сохранить сценарий звонка урока
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelScenarioRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelScenario'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
+  /api/panel/lessons/{id}/scenario/tts/:
+    post:
+      operationId: panel_lessons_scenario_tts_create
+      description: 'Заказывает синтез всех вопросов без аудио учителя, даже готовых
+        (например, после смены голоса TTS_MODEL). Обычно не нужно: при сохранении
+        сценария новые и изменённые вопросы озвучиваются сами.'
+      summary: Озвучить вопросы сценария заново
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelScenario'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/lessons/{id}/text-quiz/:
     get:
       operationId: panel_lessons_text_quiz_retrieve
       description: Текст для чтения и тест к нему — один экран в макете (6 · Текст
         и тест).
+      summary: Текст и тест урока
       parameters:
       - in: path
         name: id
@@ -476,11 +2151,34 @@ paths:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelTextQuiz'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
     put:
       operationId: panel_lessons_text_quiz_update
       description: Текст для чтения и тест к нему — один экран в макете (6 · Текст
         и тест).
+      summary: Сохранить текст и тест
       parameters:
       - in: path
         name: id
@@ -489,14 +2187,55 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelTextQuizWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelTextQuizWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelTextQuizWriteRequest'
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelTextQuiz'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/lessons/{id}/words/:
     get:
       operationId: panel_lessons_words_retrieve
+      summary: Карточки урока
       parameters:
       - in: path
         name: id
@@ -509,9 +2248,32 @@ paths:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonWords'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
     post:
       operationId: panel_lessons_words_create
+      summary: Добавить карточку
       parameters:
       - in: path
         name: id
@@ -520,14 +2282,56 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelWordWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelWordWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelWordWriteRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
-        '200':
-          description: No response body
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelWord'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/lessons/{id}/words/bulk/:
     post:
       operationId: panel_lessons_words_bulk_create
+      summary: Опубликовать или удалить карточки
       parameters:
       - in: path
         name: id
@@ -536,16 +2340,58 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelWordsBulkRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelWordsBulkRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelWordsBulkRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelCount'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/lessons/{id}/words/import/:
     post:
       operationId: panel_lessons_words_import_create
       description: 'CSV: kz;ru;part_of_speech;example_kz;example_ru — одна строка
         = одна карточка.'
+      summary: Импорт карточек из CSV
       parameters:
       - in: path
         name: id
@@ -554,33 +2400,130 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelWordsImportRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelWordsImportRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelWordsImportRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
-        '200':
-          description: No response body
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelCount'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/levels/:
     get:
-      operationId: panel_levels_retrieve
+      operationId: panel_levels_list
+      summary: Уровни
       tags:
       - panel
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PanelLevel'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
     post:
       operationId: panel_levels_create
+      summary: Создать уровень
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelLevelCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelLevelCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelLevelCreateRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
-        '200':
-          description: No response body
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLevel'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
   /api/panel/levels/{code}/:
     patch:
       operationId: panel_levels_partial_update
+      summary: Изменить уровень
       parameters:
       - in: path
         name: code
@@ -589,14 +2532,48 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelLevelUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelLevelUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelLevelUpdateRequest'
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLevel'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/levels/{code}/modules/:
     get:
       operationId: panel_levels_modules_retrieve
+      summary: Модули уровня
       parameters:
       - in: path
         name: code
@@ -609,9 +2586,32 @@ paths:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLevelModules'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
     post:
       operationId: panel_levels_modules_create
+      summary: Создать модуль
       parameters:
       - in: path
         name: code
@@ -620,14 +2620,56 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelModuleCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelModuleCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelModuleCreateRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
-        '200':
-          description: No response body
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelModule'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/levels/{code}/modules/reorder/:
     post:
       operationId: panel_levels_modules_reorder_create
+      summary: Порядок модулей
       parameters:
       - in: path
         name: code
@@ -636,24 +2678,92 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelIdsRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelIdsRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelIdsRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/media/:
     post:
       operationId: panel_media_create
+      summary: Загрузить картинку
       tags:
       - panel
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelMediaUploadRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelMediaUploadRequest'
+        required: true
       security:
       - tokenAuth: []
       responses:
-        '200':
-          description: No response body
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelMedia'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
   /api/panel/modules/{module_id}/lessons/:
     post:
       operationId: panel_modules_lessons_create
+      summary: Создать урок (черновик)
       parameters:
       - in: path
         name: module_id
@@ -662,14 +2772,55 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PanelLessonCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PanelLessonCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PanelLessonCreateRequest'
       security:
       - tokenAuth: []
       responses:
-        '200':
-          description: No response body
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelLessonDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/modules/{id}/:
     patch:
       operationId: panel_modules_partial_update
+      summary: Изменить модуль
       parameters:
       - in: path
         name: id
@@ -678,24 +2829,340 @@ paths:
         required: true
       tags:
       - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelModuleUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelModuleUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelModuleUpdateRequest'
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelModule'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
+  /api/panel/online/:
+    get:
+      operationId: panel_online_retrieve
+      description: Кто был на сайте за последние 5 минут (users.last_seen_at обновляется
+        не чаще раза в минуту). Гости без аккаунта — только числом.
+      summary: Онлайн сейчас
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelOnline'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не admin'
+  /api/panel/scenarios/:
+    get:
+      operationId: panel_scenarios_list
+      summary: Все сценарии звонков
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PanelScenarioList'
+          description: ''
   /api/panel/search/:
     get:
       operationId: panel_search_retrieve
+      summary: Поиск уроков и слов
+      parameters:
+      - in: query
+        name: q
+        schema:
+          type: string
+        description: Строка поиска; короче 2 символов — пустой ответ
       tags:
       - panel
       security:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelSearch'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+  /api/panel/users/:
+    get:
+      operationId: panel_users_list
+      description: 'Аккаунты (без анонимных пользователей устройств): сначала те,
+        кто заходил недавно. Упрощение к демо — без пагинации (не больше 200) и без
+        фильтра по региону.'
+      summary: Пользователи
+      parameters:
+      - in: query
+        name: q
+        schema:
+          type: string
+        description: Поиск по имени или email
+      - in: query
+        name: role
+        schema:
+          type: string
+          enum:
+          - admin
+          - student
+          - teacher
+        description: Фильтр по роли
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelUserList'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не admin'
+  /api/panel/users/{id}/:
+    get:
+      operationId: panel_users_retrieve
+      summary: Карточка пользователя
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelUserDetail'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
+  /api/panel/users/{id}/role/:
+    patch:
+      operationId: panel_users_role_partial_update
+      description: Записывается в audit_log. Свою роль сменить нельзя — чтобы админ
+        не лишил себя доступа.
+      summary: Сменить роль
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelRoleRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelRoleRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelRoleRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelUserDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/panel/words/{id}/:
     patch:
       operationId: panel_words_partial_update
+      summary: Изменить карточку
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelWordWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelWordWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPanelWordWriteRequest'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PanelWord'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях: {"<поле>": "сообщение"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
+    delete:
+      operationId: panel_words_destroy
+      summary: Удалить карточку
       parameters:
       - in: path
         name: id
@@ -708,65 +3175,798 @@ paths:
       - tokenAuth: []
       responses:
         '200':
-          description: No response body
-    delete:
-      operationId: panel_words_destroy
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - panel
-      security:
-      - tokenAuth: []
-      responses:
-        '204':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Нет токена или токен недействителен
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: 'Нет прав: роль не teacher / admin'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Объект не найден
   /api/progress/:
     get:
       operationId: progress_retrieve
       description: Формат повторяет состояние фронтенда (src/store/progress.jsx).
+      summary: Прогресс пользователя
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
       tags:
       - progress
       security:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Progress'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
     patch:
       operationId: progress_partial_update
       description: Формат повторяет состояние фронтенда (src/store/progress.jsx).
+      summary: Изменить имя или уровень
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
       tags:
       - progress
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileUpdateRequest'
       security:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Progress'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
   /api/progress/reset/:
     post:
       operationId: progress_reset_create
+      summary: Сбросить прогресс
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
       tags:
       - progress
       security:
       - {}
       responses:
         '200':
-          description: No response body
-  /api/topics/read/:
-    post:
-      operationId: topics_read_create
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/progress/speaking/:
+    get:
+      operationId: progress_speaking_retrieve
+      description: Из user_daily_stats (собирается, когда готов разбор звонка) и готовых
+        разборов. weeks — сколько последних недель (1…26, по умолчанию 8); неделя
+        начинается в понедельник.
+      summary: 'Прогресс речи: темп по неделям, навыки по звонкам, слабые места'
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      - in: query
+        name: weeks
+        schema:
+          type: integer
+        description: недель в графике темпа
       tags:
-      - topics
+      - speaking
       security:
       - {}
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpeakingProgress'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/speaking/consent/:
+    get:
+      operationId: speaking_consent_retrieve
+      summary: Согласие на запись голоса
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      tags:
+      - speaking
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Consent'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+    post:
+      operationId: speaking_consent_create
+      summary: Дать согласие на запись голоса
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      tags:
+      - speaking
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Consent'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+    delete:
+      operationId: speaking_consent_destroy
+      description: Отзывает согласие и сразу удаляет все записи голоса ученика (оценки
+        остаются).
+      summary: Отозвать согласие
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      tags:
+      - speaking
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Consent'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
+  /api/topics/read/:
+    post:
+      operationId: topics_read_create
+      summary: Раздел темы прочитан
+      parameters:
+      - in: header
+        name: X-Device-Id
+        schema:
+          type: string
+        description: 'Идентификатор устройства анонимного пользователя. Нужен, если
+          нет заголовка Authorization: Token <token>.'
+      tags:
+      - topics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReadRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReadRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Не найдено
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Ошибка в полях {"<поле>": [...]} или нет X-Device-Id: {"detail":
+            "Нужен заголовок X-Device-Id"}'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Detail'
+          description: Передан недействительный токен
 components:
   schemas:
+    ActionEnum:
+      enum:
+      - publish
+      - delete
+      type: string
+      description: |-
+        * `publish` - publish
+        * `delete` - delete
+    AiAnswer:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/AiAnswerKindEnum'
+          title: Тип
+        status:
+          allOf:
+          - $ref: '#/components/schemas/AiAnswerStatusEnum'
+          title: Статус
+        expected_text:
+          type: string
+          title: Эталон
+        answer_text:
+          type: string
+          title: Текст ответа
+        transcript:
+          type: string
+          title: Распознанный текст
+        score:
+          type: number
+          format: double
+          nullable: true
+          title: Оценка 0…1
+        result:
+          title: Ответ ИИ-сервиса
+        error:
+          type: string
+          title: Ошибка
+        created_at:
+          type: string
+          format: date-time
+          title: Создан
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Проверен
+      required:
+      - expected_text
+      - id
+      - kind
+    AiAnswerCreateRequest:
+      type: object
+      properties:
+        expected_text:
+          type: string
+          minLength: 1
+          description: 'эталон: что ученик должен был сказать/написать'
+          maxLength: 2000
+        audio:
+          type: string
+          format: binary
+          description: запись ответа (wav, webm, ogg, mp3…)
+        text:
+          type: string
+          description: письменный ответ
+          maxLength: 2000
+      required:
+      - expected_text
+    AiAnswerKindEnum:
+      enum:
+      - speech
+      - text
+      type: string
+      description: |-
+        * `speech` - Устный (аудио)
+        * `text` - Письменный
+    AiAnswerStatusEnum:
+      enum:
+      - pending
+      - done
+      - failed
+      type: string
+      description: |-
+        * `pending` - В очереди
+        * `done` - Проверен
+        * `failed` - Не проверен
+    AiResultRequest:
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/AiResultStatusEnum'
+        transcript:
+          type: string
+          default: ''
+        score:
+          type: number
+          format: double
+          maximum: 1
+          minimum: 0
+          nullable: true
+        result: {}
+        error:
+          type: string
+          default: ''
+      required:
+      - status
+    AiResultStatusEnum:
+      enum:
+      - done
+      - failed
+      - error
+      type: string
+      description: |-
+        * `done` - Проверен
+        * `failed` - Не проверен
+        * `error` - error
+    AnswerAccepted:
+      type: object
+      properties:
+        id:
+          type: integer
+        step_id:
+          type: integer
+        status:
+          type: string
+          description: pending — в очереди проверки ИИ
+        duration_s:
+          type: number
+          format: double
+      required:
+      - duration_s
+      - id
+      - status
+      - step_id
+    AnswerUploadRequest:
+      type: object
+      properties:
+        step_id:
+          type: integer
+        audio:
+          type: string
+          format: binary
+          description: 'запись ответа: webm/ogg/mp3/wav, не длиннее 60 с'
+        duration_s:
+          type: number
+          format: double
+          minimum: 0.1
+          description: длительность по данным браузера; для WAV считается на сервере
+      required:
+      - audio
+      - step_id
+    BlankEnum:
+      enum:
+      - ''
+    CallCreateRequest:
+      type: object
+      properties:
+        lesson_id:
+          type: integer
+      required:
+      - lesson_id
+    CallList:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        lesson_id:
+          type: integer
+        title:
+          type: string
+        status:
+          allOf:
+          - $ref: '#/components/schemas/CallStatusEnum'
+          title: Статус
+        started_at:
+          type: string
+          format: date-time
+          title: Начат
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Завершён
+        score:
+          type: integer
+          nullable: true
+          readOnly: true
+      required:
+      - id
+      - lesson_id
+      - score
+      - title
+    CallPace:
+      type: object
+      properties:
+        wpm:
+          type: integer
+          nullable: true
+          description: средний темп, слов в минуту
+        pauses:
+          type: integer
+        longest_pause_s:
+          type: number
+          format: double
+        speech_s:
+          type: number
+          format: double
+    CallReport:
+      type: object
+      properties:
+        call_id:
+          type: string
+          format: uuid
+        status:
+          allOf:
+          - $ref: '#/components/schemas/CallReportStatusEnum'
+          title: Статус
+        score:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          nullable: true
+          title: Оценка 0…100
+        answered:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          title: Отвечено шагов
+        total:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          title: Шагов в сценарии
+        character:
+          allOf:
+          - $ref: '#/components/schemas/Character'
+          nullable: true
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/Skill'
+          description: навыки по данным ИИ; навык без данных не приходит
+        tips:
+          type: array
+          items:
+            $ref: '#/components/schemas/Hint'
+          description: 3 подсказки на весь звонок
+        sounds:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/LetterStat'
+          description: казахские звуки по всему звонку
+        pace:
+          $ref: '#/components/schemas/CallPace'
+        turns:
+          type: array
+          items:
+            $ref: '#/components/schemas/Turn'
+        ready_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Готов
+      required:
+      - call_id
+      - character
+      - pace
+      - skills
+      - sounds
+      - tips
+      - turns
+    CallReportStatusEnum:
+      enum:
+      - pending
+      - ready
+      type: string
+      description: |-
+        * `pending` - Готовится
+        * `ready` - Готов
+    CallSession:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/CallStatusEnum'
+          title: Статус
+        started_at:
+          type: string
+          format: date-time
+          title: Начат
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Завершён
+        scenario:
+          $ref: '#/components/schemas/StudentScenario'
+        answered_step_ids:
+          type: array
+          items:
+            type: integer
+          readOnly: true
+      required:
+      - answered_step_ids
+      - id
+      - scenario
+    CallStatusEnum:
+      enum:
+      - active
+      - finished
+      type: string
+      description: |-
+        * `active` - Идёт
+        * `finished` - Завершён
+    CardAnswerRequest:
+      type: object
+      properties:
+        word_id:
+          type: integer
+        result:
+          $ref: '#/components/schemas/ResultEnum'
+      required:
+      - result
+      - word_id
+    CardAnswerResponse:
+      type: object
+      properties:
+        gained:
+          type: integer
+          description: Начислено баллов
+        points:
+          type: integer
+          description: Баллов всего
+        learned:
+          type: integer
+        again:
+          type: integer
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Следующее повторение (SM-2)
+        interval_days:
+          type: integer
+          description: Интервал SM-2, дней
+      required:
+      - again
+      - due_at
+      - gained
+      - interval_days
+      - learned
+      - points
+    CardCompleteRequest:
+      type: object
+      properties:
+        module_id:
+          type: integer
+          nullable: true
+    CardCompleteResponse:
+      type: object
+      properties:
+        gained:
+          type: integer
+        points:
+          type: integer
+        first:
+          type: boolean
+          description: Тема пройдена впервые
+      required:
+      - first
+      - gained
+      - points
+    Character:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          title: Имя
+          maxLength: 80
+        description:
+          type: string
+          title: Кто это
+          maxLength: 300
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+          readOnly: true
+      required:
+      - avatar_url
+      - id
+      - name
+    CharacterRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          title: Имя
+          maxLength: 80
+        description:
+          type: string
+          title: Кто это
+          maxLength: 300
+      required:
+      - name
+    Consent:
+      type: object
+      properties:
+        accepted:
+          type: boolean
+        version:
+          type: string
+        accepted_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - accepted
+      - accepted_at
+      - version
     Detail:
       type: object
       properties:
@@ -774,20 +3974,423 @@ components:
           type: string
       required:
       - detail
-    KeyEnum:
+    GoogleConfig:
+      type: object
+      properties:
+        client_id:
+          type: string
+          nullable: true
+          description: null — вход через Google не настроен на сервере
+      required:
+      - client_id
+    GoogleLoginRequest:
+      type: object
+      properties:
+        id_token:
+          type: string
+          minLength: 1
+          description: credential из ответа Google Identity Services
+      required:
+      - id_token
+    GoogleLoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          description: 'Передавайте в заголовке Authorization: Token <token>'
+        user:
+          $ref: '#/components/schemas/User'
+        redirect:
+          type: string
+          description: 'Только для сотрудников: /django-admin/'
+        created:
+          type: boolean
+          description: true — аккаунт создан сейчас (регистрация через Google)
+      required:
+      - created
+      - token
+      - user
+    Grammar:
+      type: object
+      description: Пустой объект {}, если в теме нет правила.
+      properties:
+        title:
+          type: string
+        titleRu:
+          type: string
+        explanation:
+          type: string
+        table:
+          type: array
+          items:
+            type: array
+            items:
+              type: string
+          description: 'Строки таблицы: [форма, шаблон, пример]'
+        examples:
+          type: array
+          items:
+            type: array
+            items:
+              type: string
+          description: 'Примеры: [по-казахски, по-русски]'
+    Hint:
+      type: object
+      properties:
+        code:
+          type: string
+          description: letter:қ, missed_words, long_pause, slow, …
+        kind:
+          $ref: '#/components/schemas/HintKindEnum'
+        text:
+          type: string
+        count:
+          type: integer
+          description: 'в разборе звонка: в скольких ответах встретилась'
+        title:
+          type: string
+          description: 'в разборе звонка: заголовок («Звук «қ»», «Длинные паузы»)'
+      required:
+      - code
+      - kind
+      - text
+    HintKindEnum:
       enum:
-      - title_ru
+      - fix
+      - good
+      - tip
+      type: string
+      description: |-
+        * `fix` - что исправить
+        * `good` - что получилось
+        * `tip` - общий совет
+    Leaderboard:
+      type: object
+      properties:
+        region:
+          type: string
+          nullable: true
+          description: Фильтр по региону; null — все
+        total:
+          type: integer
+          description: Сколько учеников в рейтинге
+        top:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeaderboardRow'
+        me:
+          allOf:
+          - $ref: '#/components/schemas/LeaderboardMe'
+          nullable: true
+          description: null — пользователь не участвует в этом рейтинге
+      required:
+      - me
+      - region
+      - top
+      - total
+    LeaderboardMe:
+      type: object
+      properties:
+        place:
+          type: integer
+          description: Место в этом рейтинге (с учётом фильтра по региону)
+        points:
+          type: integer
+        name:
+          type: string
+          description: имя для аватара
+      required:
+      - name
+      - place
+      - points
+    LeaderboardRow:
+      type: object
+      properties:
+        place:
+          type: integer
+        name:
+          type: string
+        points:
+          type: integer
+        region:
+          type: string
+        region_label:
+          type: string
+        me:
+          type: boolean
+          description: Это текущий пользователь
+      required:
+      - me
+      - name
+      - place
+      - points
+      - region
+      - region_label
+    LessonBlockEnum:
+      enum:
       - cards
       - grammar
       - text
       - quiz
       type: string
       description: |-
-        * `title_ru` - title_ru
         * `cards` - cards
         * `grammar` - grammar
         * `text` - text
         * `quiz` - quiz
+    LessonDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        status:
+          allOf:
+          - $ref: '#/components/schemas/LessonProgressStatusEnum'
+          description: |-
+            locked / available / in_progress / completed
+
+            * `locked` - locked
+            * `available` - available
+            * `in_progress` - in_progress
+            * `completed` - completed
+        status_label:
+          type: string
+          description: Закрыт / Доступен / В процессе / Пройден
+        steps_total:
+          type: integer
+        steps_done:
+          type: integer
+        is_draft:
+          type: boolean
+          description: Черновик — виден только учителю и админу
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/Step'
+        level:
+          type: string
+          description: Код уровня
+        module:
+          $ref: '#/components/schemas/LessonModule'
+        words:
+          type: array
+          items:
+            $ref: '#/components/schemas/Word'
+        grammar:
+          $ref: '#/components/schemas/Grammar'
+        text:
+          $ref: '#/components/schemas/Text'
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Question'
+          description: Без правильных ответов
+        next_lesson:
+          allOf:
+          - $ref: '#/components/schemas/PathLesson'
+          nullable: true
+      required:
+      - code
+      - grammar
+      - id
+      - is_draft
+      - level
+      - module
+      - next_lesson
+      - questions
+      - status
+      - status_label
+      - steps
+      - steps_done
+      - steps_total
+      - text
+      - title_kz
+      - title_ru
+      - words
+    LessonLocked:
+      type: object
+      properties:
+        detail:
+          type: string
+        status:
+          type: string
+          description: locked
+      required:
+      - detail
+      - status
+    LessonModule:
+      type: object
+      properties:
+        id:
+          type: integer
+        number:
+          type: integer
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+      required:
+      - id
+      - number
+      - title_kz
+      - title_ru
+    LessonProgressStatusEnum:
+      enum:
+      - locked
+      - available
+      - in_progress
+      - completed
+      type: string
+      description: |-
+        * `locked` - locked
+        * `available` - available
+        * `in_progress` - in_progress
+        * `completed` - completed
+    LessonSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        status:
+          allOf:
+          - $ref: '#/components/schemas/LessonProgressStatusEnum'
+          description: |-
+            locked / available / in_progress / completed
+
+            * `locked` - locked
+            * `available` - available
+            * `in_progress` - in_progress
+            * `completed` - completed
+        status_label:
+          type: string
+          description: Закрыт / Доступен / В процессе / Пройден
+        steps_total:
+          type: integer
+        steps_done:
+          type: integer
+        is_draft:
+          type: boolean
+          description: Черновик — виден только учителю и админу
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/Step'
+      required:
+      - code
+      - id
+      - is_draft
+      - status
+      - status_label
+      - steps
+      - steps_done
+      - steps_total
+      - title_kz
+      - title_ru
+    LetterError:
+      type: object
+      properties:
+        letter:
+          type: string
+        got:
+          type: string
+          description: что прозвучало вместо буквы; пусто — пропущена
+        word:
+          type: string
+        said:
+          type: string
+        score:
+          type: integer
+          description: балл звука 0…100 (фонемная модель)
+      required:
+      - got
+      - letter
+      - said
+      - word
+    LetterStat:
+      type: object
+      properties:
+        total:
+          type: integer
+        ok:
+          type: integer
+        score:
+          type: integer
+          description: средний балл звука 0…100 (фонемная модель)
+      required:
+      - ok
+      - total
+    Level:
+      type: object
+      properties:
+        code:
+          type: string
+        title:
+          type: string
+          description: Название на казахском
+        title_ru:
+          type: string
+        description:
+          type: string
+        available:
+          type: boolean
+          description: Уровень опубликован
+      required:
+      - available
+      - code
+      - description
+      - title
+      - title_ru
+    LevelContent:
+      type: object
+      properties:
+        level:
+          $ref: '#/components/schemas/Level'
+        modules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModuleDetail'
+      required:
+      - level
+      - modules
+    LevelPath:
+      type: object
+      properties:
+        level:
+          $ref: '#/components/schemas/Level'
+        lessons_total:
+          type: integer
+        lessons_completed:
+          type: integer
+        current_lesson_id:
+          type: integer
+          nullable: true
+          description: Урок, с которого продолжать; null — всё пройдено
+        sees_everything:
+          type: boolean
+          description: 'Учитель или админ: закрытых уроков нет'
+        modules:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathModule'
+      required:
+      - current_lesson_id
+      - lessons_completed
+      - lessons_total
+      - level
+      - modules
+      - sees_everything
     LoginRequest:
       type: object
       properties:
@@ -825,6 +4428,90 @@ components:
           $ref: '#/components/schemas/User'
       required:
       - user
+    ModuleDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+        number:
+          type: integer
+        title:
+          type: string
+          description: Название на казахском
+        title_ru:
+          type: string
+        emoji:
+          type: string
+        color:
+          type: string
+        lessons:
+          type: array
+          items:
+            type: string
+          description: Названия уроков
+        words:
+          type: array
+          items:
+            $ref: '#/components/schemas/Word'
+        grammar:
+          $ref: '#/components/schemas/Grammar'
+        text:
+          $ref: '#/components/schemas/Text'
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Question'
+          description: Без правильных ответов — проверка на сервере
+      required:
+      - color
+      - emoji
+      - grammar
+      - id
+      - lessons
+      - number
+      - questions
+      - text
+      - title
+      - title_ru
+      - words
+    ModuleShort:
+      type: object
+      properties:
+        id:
+          type: integer
+        number:
+          type: integer
+        title:
+          type: string
+          description: Название на казахском
+        title_ru:
+          type: string
+        emoji:
+          type: string
+        color:
+          type: string
+        lessons:
+          type: array
+          items:
+            type: string
+          description: Названия уроков
+        word_count:
+          type: integer
+        question_count:
+          type: integer
+      required:
+      - color
+      - emoji
+      - id
+      - lessons
+      - number
+      - question_count
+      - title
+      - title_ru
+      - word_count
+    NullEnum:
+      enum:
+      - null
     Ok:
       type: object
       properties:
@@ -832,6 +4519,1869 @@ components:
           type: boolean
       required:
       - ok
+    OpEnum:
+      enum:
+      - ok
+      - sub
+      - del
+      - ins
+      type: string
+      description: |-
+        * `ok` - совпало
+        * `sub` - другое слово
+        * `del` - пропущено
+        * `ins` - лишнее
+    Pace:
+      type: object
+      properties:
+        speech_s:
+          type: number
+          format: double
+        start_s:
+          type: number
+          format: double
+          nullable: true
+          description: когда начали говорить
+        pauses:
+          type: integer
+          description: пауз от 0,5 с
+        longest_pause_s:
+          type: number
+          format: double
+        wpm:
+          type: integer
+          nullable: true
+          description: слов в минуту
+        tempo:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/TempoEnum'
+          - $ref: '#/components/schemas/NullEnum'
+      required:
+      - longest_pause_s
+      - pauses
+      - wpm
+    PanelActivity:
+      type: object
+      properties:
+        students:
+          type: integer
+          description: Зарегистрированные ученики
+        anonymous:
+          type: integer
+          description: Анонимные пользователи устройств
+        active_today:
+          type: integer
+        active_week:
+          type: integer
+        top:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelTopStudent'
+      required:
+      - active_today
+      - active_week
+      - anonymous
+      - students
+      - top
+    PanelAiCall:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        student:
+          type: string
+        lesson:
+          $ref: '#/components/schemas/PanelLessonHead'
+        started_at:
+          type: string
+          format: date-time
+        call_status:
+          type: string
+          description: active | finished
+        report_status:
+          type: string
+          nullable: true
+          description: pending | ready; null — звонок не завершён
+        score:
+          type: integer
+          nullable: true
+        answers:
+          type: integer
+          description: записано ответов
+        total:
+          type: integer
+          description: реплик в сценарии
+        pending:
+          type: integer
+          description: ответов ещё в очереди ИИ
+        failed:
+          type: integer
+          description: ответов не проверено (failed)
+        error:
+          type: string
+          description: причина первого непроверенного ответа
+      required:
+      - answers
+      - call_status
+      - error
+      - failed
+      - id
+      - lesson
+      - pending
+      - report_status
+      - score
+      - started_at
+      - student
+      - total
+    PanelAiGrammar:
+      type: object
+      properties:
+        checked:
+          type: integer
+          description: ответов на вопросы проверено LLM сегодня
+        local:
+          type: integer
+          description: из них локальной моделью на сервере Tildes
+        model:
+          type: string
+          nullable: true
+          description: последняя модель
+        morph:
+          type: boolean
+          description: исправления проверялись apertium-kaz
+        dropped:
+          type: integer
+          description: исправлений модели отброшено apertium-kaz
+      required:
+      - checked
+      - dropped
+      - local
+      - model
+      - morph
+    PanelAiQueue:
+      type: object
+      properties:
+        pending:
+          type: integer
+          description: ответов в очереди сейчас
+        done_today:
+          type: integer
+        failed_today:
+          type: integer
+        avg_score_today:
+          type: integer
+          nullable: true
+          description: средняя оценка звонков за сегодня
+        avg_check_s:
+          type: number
+          format: double
+          nullable: true
+          description: среднее время проверки ответа, с
+        grammar:
+          allOf:
+          - $ref: '#/components/schemas/PanelAiGrammar'
+          nullable: true
+          description: проверка грамматики за сегодня; null — проверок не было
+        stuck:
+          type: integer
+          description: в очереди дольше 5 минут — воркер не запущен или не может отдать
+            результат
+        calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelAiCall'
+          description: последние звонки
+      required:
+      - avg_check_s
+      - avg_score_today
+      - calls
+      - done_today
+      - failed_today
+      - grammar
+      - pending
+      - stuck
+    PanelBlock:
+      type: object
+      properties:
+        type:
+          $ref: '#/components/schemas/LessonBlockEnum'
+        summary:
+          type: string
+          description: Например «12 карточек»
+      required:
+      - summary
+      - type
+    PanelBlockAddRequest:
+      type: object
+      properties:
+        type:
+          $ref: '#/components/schemas/LessonBlockEnum'
+      required:
+      - type
+    PanelBlocksReorderRequest:
+      type: object
+      properties:
+        types:
+          type: array
+          items:
+            $ref: '#/components/schemas/LessonBlockEnum'
+          description: Блоки в новом порядке
+      required:
+      - types
+    PanelCount:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        count:
+          type: integer
+      required:
+      - count
+      - ok
+    PanelCoverage:
+      type: object
+      properties:
+        code:
+          type: string
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        description:
+          type: string
+        is_published:
+          type: boolean
+        module_count:
+          type: integer
+        published_modules:
+          type: integer
+      required:
+      - code
+      - description
+      - is_published
+      - module_count
+      - published_modules
+      - title_kz
+      - title_ru
+    PanelDashboard:
+      type: object
+      properties:
+        level:
+          type: string
+        stats:
+          $ref: '#/components/schemas/PanelStats'
+        coverage:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelCoverage'
+        drafts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelDraft'
+        activity:
+          allOf:
+          - $ref: '#/components/schemas/PanelActivity'
+          description: Только для администратора
+        recent:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelRecent'
+          description: Журнал действий — только для администратора
+      required:
+      - coverage
+      - drafts
+      - level
+      - stats
+    PanelDraft:
+      type: object
+      properties:
+        id:
+          type: integer
+        title_kz:
+          type: string
+        where:
+          type: string
+          description: B2 · Модуль 3 · Урок А
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+      required:
+      - id
+      - status
+      - title_kz
+      - where
+    PanelGrammar:
+      type: object
+      properties:
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        explanation:
+          type: string
+        table:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelGrammarRow'
+        examples:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelGrammarExample'
+      required:
+      - examples
+      - explanation
+      - table
+      - title_kz
+      - title_ru
+    PanelGrammarExample:
+      type: object
+      properties:
+        kz:
+          type: string
+        ru:
+          type: string
+      required:
+      - kz
+      - ru
+    PanelGrammarExampleRequest:
+      type: object
+      properties:
+        kz:
+          type: string
+          minLength: 1
+        ru:
+          type: string
+      required:
+      - kz
+      - ru
+    PanelGrammarRow:
+      type: object
+      properties:
+        form:
+          type: string
+        pattern:
+          type: string
+        example:
+          type: string
+      required:
+      - example
+      - form
+      - pattern
+    PanelGrammarRowRequest:
+      type: object
+      properties:
+        form:
+          type: string
+        pattern:
+          type: string
+        example:
+          type: string
+      required:
+      - example
+      - form
+      - pattern
+    PanelGrammarWriteRequest:
+      type: object
+      properties:
+        title_kz:
+          type: string
+          minLength: 1
+        title_ru:
+          type: string
+        explanation:
+          type: string
+        table:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelGrammarRowRequest'
+          description: Пустые строки пропускаются
+        examples:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelGrammarExampleRequest'
+          description: Примеры без kz пропускаются
+      required:
+      - title_kz
+    PanelIdsRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: integer
+          description: id в новом порядке
+      required:
+      - ids
+    PanelImage:
+      type: object
+      properties:
+        id:
+          type: integer
+        url:
+          type: string
+      required:
+      - id
+      - url
+    PanelLessonCreateRequest:
+      type: object
+      properties:
+        title_kz:
+          type: string
+          minLength: 1
+          description: По умолчанию «Новый урок»
+        title_ru:
+          type: string
+    PanelLessonDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+        letter:
+          type: string
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+        blocks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelBlock'
+        module:
+          $ref: '#/components/schemas/PanelLessonModule'
+        level:
+          $ref: '#/components/schemas/PanelLessonLevel'
+        where:
+          type: string
+        position:
+          type: integer
+          description: Позиция урока в модуле, с 0
+        positions:
+          type: array
+          items:
+            type: string
+          description: Подписи позиций для выбора
+        readiness:
+          $ref: '#/components/schemas/Readiness'
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - blocks
+      - code
+      - id
+      - letter
+      - level
+      - module
+      - position
+      - positions
+      - readiness
+      - status
+      - title_kz
+      - title_ru
+      - updated_at
+      - where
+    PanelLessonGrammar:
+      type: object
+      properties:
+        lesson:
+          $ref: '#/components/schemas/PanelLessonHead'
+        grammar:
+          $ref: '#/components/schemas/PanelGrammar'
+      required:
+      - grammar
+      - lesson
+    PanelLessonHead:
+      type: object
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+          description: Например 3.1
+        letter:
+          type: string
+          description: 'Буква урока в модуле: А, Ә, Б…'
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+        blocks:
+          type: array
+          items:
+            $ref: '#/components/schemas/LessonBlockEnum'
+          description: Блоки по порядку
+        where:
+          type: string
+        module_id:
+          type: integer
+        module_number:
+          type: integer
+        level_code:
+          type: string
+      required:
+      - blocks
+      - code
+      - id
+      - letter
+      - level_code
+      - module_id
+      - module_number
+      - status
+      - title_kz
+      - title_ru
+      - where
+    PanelLessonHeadRequest:
+      type: object
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+          minLength: 1
+          description: Например 3.1
+        letter:
+          type: string
+          minLength: 1
+          description: 'Буква урока в модуле: А, Ә, Б…'
+        title_kz:
+          type: string
+          minLength: 1
+        title_ru:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+        blocks:
+          type: array
+          items:
+            $ref: '#/components/schemas/LessonBlockEnum'
+          description: Блоки по порядку
+        where:
+          type: string
+          minLength: 1
+        module_id:
+          type: integer
+        module_number:
+          type: integer
+        level_code:
+          type: string
+          minLength: 1
+      required:
+      - blocks
+      - code
+      - id
+      - letter
+      - level_code
+      - module_id
+      - module_number
+      - status
+      - title_kz
+      - title_ru
+      - where
+    PanelLessonLevel:
+      type: object
+      properties:
+        code:
+          type: string
+        title_kz:
+          type: string
+      required:
+      - code
+      - title_kz
+    PanelLessonModule:
+      type: object
+      properties:
+        id:
+          type: integer
+        number:
+          type: integer
+        title_kz:
+          type: string
+      required:
+      - id
+      - number
+      - title_kz
+    PanelLessonShort:
+      type: object
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+          description: Например 3.1
+        letter:
+          type: string
+          description: 'Буква урока в модуле: А, Ә, Б…'
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+        blocks:
+          type: array
+          items:
+            $ref: '#/components/schemas/LessonBlockEnum'
+          description: Блоки по порядку
+      required:
+      - blocks
+      - code
+      - id
+      - letter
+      - status
+      - title_kz
+      - title_ru
+    PanelLessonWords:
+      type: object
+      properties:
+        lesson:
+          $ref: '#/components/schemas/PanelLessonHead'
+        words:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelWord'
+      required:
+      - lesson
+      - words
+    PanelLevel:
+      type: object
+      properties:
+        code:
+          type: string
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        description:
+          type: string
+        is_published:
+          type: boolean
+        module_count:
+          type: integer
+      required:
+      - code
+      - description
+      - is_published
+      - module_count
+      - title_kz
+      - title_ru
+    PanelLevelCreateRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          minLength: 1
+          description: Например B2; приводится к верхнему регистру
+          maxLength: 4
+        title_kz:
+          type: string
+          minLength: 1
+        title_ru:
+          type: string
+          minLength: 1
+        description:
+          type: string
+      required:
+      - code
+      - title_kz
+      - title_ru
+    PanelLevelModules:
+      type: object
+      properties:
+        level:
+          $ref: '#/components/schemas/PanelLevel'
+        modules:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelModule'
+      required:
+      - level
+      - modules
+    PanelMedia:
+      type: object
+      properties:
+        id:
+          type: integer
+        url:
+          type: string
+      required:
+      - id
+      - url
+    PanelMediaUploadRequest:
+      type: object
+      properties:
+        file:
+          type: string
+          format: binary
+          description: Картинка (image/*)
+      required:
+      - file
+    PanelModule:
+      type: object
+      properties:
+        id:
+          type: integer
+        number:
+          type: integer
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        emoji:
+          type: string
+        color:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+        lesson_count:
+          type: integer
+        word_count:
+          type: integer
+        grammar_title:
+          type: string
+        lessons:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelLessonShort'
+      required:
+      - color
+      - emoji
+      - grammar_title
+      - id
+      - lesson_count
+      - lessons
+      - number
+      - status
+      - title_kz
+      - title_ru
+      - word_count
+    PanelModuleCreateRequest:
+      type: object
+      properties:
+        title_kz:
+          type: string
+          minLength: 1
+        title_ru:
+          type: string
+        emoji:
+          type: string
+          minLength: 1
+          description: По умолчанию 📘
+        color:
+          type: string
+          minLength: 1
+          description: 'По умолчанию #8B5CF6'
+      required:
+      - title_kz
+    PanelOnline:
+      type: object
+      properties:
+        minutes:
+          type: integer
+          description: Окно «онлайн» в минутах
+        count:
+          type: integer
+          description: Аккаунтов онлайн
+        anonymous:
+          type: integer
+          description: Плюс гостей без аккаунта (пользователи устройств)
+        by_role:
+          type: object
+          additionalProperties:
+            type: integer
+          description: '{student, teacher, admin}'
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelOnlineUser'
+      required:
+      - anonymous
+      - by_role
+      - count
+      - minutes
+      - users
+    PanelOnlineUser:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        level:
+          type: string
+          nullable: true
+        last_seen_at:
+          type: string
+          format: date-time
+      required:
+      - email
+      - id
+      - last_seen_at
+      - level
+      - name
+      - role
+    PanelQuestion:
+      type: object
+      properties:
+        id:
+          type: integer
+        prompt:
+          type: string
+        options:
+          type: array
+          items:
+            type: string
+        correct:
+          type: integer
+          nullable: true
+          description: Индекс правильного варианта
+      required:
+      - correct
+      - id
+      - options
+      - prompt
+    PanelQuestionWriteRequest:
+      type: object
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+        options:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          minItems: 2
+        correct:
+          type: integer
+          description: Индекс правильного варианта
+      required:
+      - correct
+      - options
+      - prompt
+    PanelRecent:
+      type: object
+      properties:
+        id:
+          type: integer
+        action:
+          type: string
+          description: Код действия из audit_log
+        action_label:
+          type: string
+        entity_type:
+          type: string
+        what:
+          type: string
+        where:
+          type: string
+        who:
+          type: string
+        role:
+          type: string
+        when:
+          type: string
+          format: date-time
+      required:
+      - action
+      - action_label
+      - entity_type
+      - id
+      - role
+      - what
+      - when
+      - where
+      - who
+    PanelScenario:
+      type: object
+      properties:
+        lesson_id:
+          type: integer
+          readOnly: true
+        lesson:
+          allOf:
+          - $ref: '#/components/schemas/PanelLessonHead'
+          readOnly: true
+          description: где лежит урок — для хлебных крошек
+        exists:
+          type: boolean
+          readOnly: true
+        title:
+          type: string
+          default: ''
+          maxLength: 200
+        intro:
+          type: string
+          default: ''
+        character_id:
+          type: integer
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ScenarioStatusEnum'
+          default: draft
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelStep'
+        characters:
+          type: array
+          items:
+            $ref: '#/components/schemas/Character'
+          readOnly: true
+          description: из кого выбрать персонажа
+      required:
+      - characters
+      - exists
+      - lesson
+      - lesson_id
+      - steps
+      - updated_at
+    PanelScenarioList:
+      type: object
+      properties:
+        lesson_id:
+          type: integer
+        lesson:
+          $ref: '#/components/schemas/PanelLessonHead'
+        title:
+          type: string
+        status:
+          $ref: '#/components/schemas/ScenarioStatusEnum'
+        character:
+          type: string
+          nullable: true
+        steps:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - character
+      - lesson
+      - lesson_id
+      - status
+      - steps
+      - title
+      - updated_at
+    PanelScenarioRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          default: ''
+          maxLength: 200
+        intro:
+          type: string
+          default: ''
+        character_id:
+          type: integer
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ScenarioStatusEnum'
+          default: draft
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelStepRequest'
+      required:
+      - steps
+    PanelSearch:
+      type: object
+      properties:
+        lessons:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelSearchLesson'
+        words:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelSearchWord'
+      required:
+      - lessons
+      - words
+    PanelSearchLesson:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        where:
+          type: string
+      required:
+      - id
+      - title
+      - where
+    PanelSearchWord:
+      type: object
+      properties:
+        id:
+          type: integer
+        lesson_id:
+          type: integer
+        kz:
+          type: string
+        ru:
+          type: string
+        where:
+          type: string
+      required:
+      - id
+      - kz
+      - lesson_id
+      - ru
+      - where
+    PanelStats:
+      type: object
+      properties:
+        modules:
+          type: integer
+        lessons:
+          type: integer
+        words:
+          type: integer
+        questions:
+          type: integer
+      required:
+      - lessons
+      - modules
+      - questions
+      - words
+    PanelStep:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: есть — изменить шаг, нет — создать
+        type:
+          $ref: '#/components/schemas/PanelStepTypeEnum'
+        text_kz:
+          type: string
+          title: Реплика / текст (каз.)
+        text_ru:
+          type: string
+          default: ''
+        expected_text:
+          type: string
+          default: ''
+          description: эталон; для read_aloud по умолчанию — text_kz
+        example_answers:
+          type: array
+          items:
+            type: string
+            maxLength: 300
+          description: 'для question: примеры хороших ответов (до 5), ученик видит
+            их в разборе'
+          maxItems: 5
+        max_seconds:
+          type: integer
+          maximum: 60
+          minimum: 5
+          default: 60
+        audio_id:
+          type: integer
+          nullable: true
+        tts_status:
+          type: string
+          readOnly: true
+          description: 'озвучка: "" — не нужна, pending | ready | failed'
+        tts_error:
+          type: string
+          readOnly: true
+        voice_url:
+          type: string
+          format: uri
+          readOnly: true
+          nullable: true
+          description: 'что услышит ученик: аудио учителя или готовый синтез'
+      required:
+      - text_kz
+      - tts_error
+      - tts_status
+      - type
+      - voice_url
+    PanelStepRequest:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: есть — изменить шаг, нет — создать
+        type:
+          $ref: '#/components/schemas/PanelStepTypeEnum'
+        text_kz:
+          type: string
+          minLength: 1
+          title: Реплика / текст (каз.)
+        text_ru:
+          type: string
+          default: ''
+        expected_text:
+          type: string
+          default: ''
+          description: эталон; для read_aloud по умолчанию — text_kz
+        example_answers:
+          type: array
+          items:
+            type: string
+            maxLength: 300
+          description: 'для question: примеры хороших ответов (до 5), ученик видит
+            их в разборе'
+          maxItems: 5
+        max_seconds:
+          type: integer
+          maximum: 60
+          minimum: 5
+          default: 60
+        audio_id:
+          type: integer
+          nullable: true
+      required:
+      - text_kz
+      - type
+    PanelStepTypeEnum:
+      enum:
+      - read_aloud
+      - question
+      type: string
+      description: |-
+        * `read_aloud` - Прочитать вслух
+        * `question` - Ответить на вопрос
+    PanelTextQuiz:
+      type: object
+      properties:
+        lesson:
+          $ref: '#/components/schemas/PanelLessonHead'
+        text:
+          $ref: '#/components/schemas/Text'
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelQuestion'
+      required:
+      - lesson
+      - questions
+      - text
+    PanelTextQuizWriteRequest:
+      type: object
+      properties:
+        text:
+          allOf:
+          - $ref: '#/components/schemas/TextRequest'
+          nullable: true
+          description: Не передан — текст не меняется
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelQuestionWriteRequest'
+          description: Не передан — тест не меняется; передан — заменяет все вопросы
+    PanelTopStudent:
+      type: object
+      properties:
+        name:
+          type: string
+        points:
+          type: integer
+      required:
+      - name
+      - points
+    PanelUser:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+          description: display_name, а если пусто — часть email до @
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        level:
+          type: string
+          nullable: true
+          description: Код текущего уровня
+        points:
+          type: integer
+        region:
+          type: string
+        region_label:
+          type: string
+        last_seen_at:
+          type: string
+          format: date-time
+          nullable: true
+        online:
+          type: boolean
+          description: Был на сайте за последние 5 минут
+        is_active:
+          type: boolean
+        date_joined:
+          type: string
+          format: date-time
+      required:
+      - date_joined
+      - email
+      - id
+      - is_active
+      - last_seen_at
+      - level
+      - name
+      - online
+      - points
+      - region
+      - region_label
+      - role
+    PanelUserDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+          description: display_name, а если пусто — часть email до @
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        level:
+          type: string
+          nullable: true
+          description: Код текущего уровня
+        points:
+          type: integer
+        region:
+          type: string
+        region_label:
+          type: string
+        last_seen_at:
+          type: string
+          format: date-time
+          nullable: true
+        online:
+          type: boolean
+          description: Был на сайте за последние 5 минут
+        is_active:
+          type: boolean
+        date_joined:
+          type: string
+          format: date-time
+        last_login:
+          type: string
+          format: date-time
+          nullable: true
+        has_password:
+          type: boolean
+          description: false — входит только через Google
+        active_days:
+          type: integer
+          description: Сколько дней занимался
+        last_active_day:
+          type: string
+          format: date
+          nullable: true
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelUserHistory'
+          description: Последние записи audit_log об этом пользователе
+      required:
+      - active_days
+      - date_joined
+      - email
+      - has_password
+      - history
+      - id
+      - is_active
+      - last_active_day
+      - last_login
+      - last_seen_at
+      - level
+      - name
+      - online
+      - points
+      - region
+      - region_label
+      - role
+    PanelUserHistory:
+      type: object
+      properties:
+        what:
+          type: string
+        who:
+          type: string
+        when:
+          type: string
+          format: date-time
+      required:
+      - what
+      - when
+      - who
+    PanelUserList:
+      type: object
+      properties:
+        count:
+          type: integer
+          description: Сколько аккаунтов подходит под фильтр
+        online:
+          type: integer
+          description: Сколько из них онлайн
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PanelUser'
+          description: Не больше 200 — пагинации пока нет
+      required:
+      - count
+      - online
+      - results
+    PanelWord:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: Карточка урока (lesson_words)
+        word_id:
+          type: integer
+          description: Слово в словаре (dictionary_words)
+        used_in:
+          type: integer
+          description: В скольких уроках есть это слово; правка меняет его везде
+        kz:
+          type: string
+        ru:
+          type: string
+        transcription:
+          type: string
+        part_of_speech:
+          type: string
+        example_kz:
+          type: string
+        example_ru:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+        image:
+          allOf:
+          - $ref: '#/components/schemas/PanelImage'
+          nullable: true
+        has_audio:
+          type: boolean
+      required:
+      - example_kz
+      - example_ru
+      - has_audio
+      - id
+      - image
+      - kz
+      - part_of_speech
+      - ru
+      - status
+      - transcription
+      - used_in
+      - word_id
+    PanelWordWriteRequest:
+      type: object
+      properties:
+        kz:
+          type: string
+          minLength: 1
+        ru:
+          type: string
+          minLength: 1
+        transcription:
+          type: string
+        part_of_speech:
+          type: string
+        example_kz:
+          type: string
+        example_ru:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+        image_id:
+          type: integer
+          nullable: true
+          description: id из POST /api/panel/media/; null — убрать
+      required:
+      - kz
+      - ru
+    PanelWordsBulkRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: integer
+        action:
+          $ref: '#/components/schemas/ActionEnum'
+      required:
+      - action
+      - ids
+    PanelWordsImportRequest:
+      type: object
+      properties:
+        csv:
+          type: string
+          minLength: 1
+          description: Строки kz;ru;part_of_speech;example_kz;example_ru
+      required:
+      - csv
+    PasswordResetConfirmRequest:
+      type: object
+      properties:
+        uid:
+          type: string
+          minLength: 1
+          description: Параметр uid из ссылки в письме
+        token:
+          type: string
+          minLength: 1
+          description: Параметр token из ссылки в письме
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 128
+      required:
+      - password
+      - token
+      - uid
+    PasswordResetRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+      required:
+      - email
+    PatchedMeUpdateRequest:
+      type: object
+      description: 'PATCH /api/me/: меняются только переданные поля.'
+      properties:
+        name:
+          type: string
+          maxLength: 80
+        level:
+          type: string
+          minLength: 1
+          description: Код уровня, например b2
+          maxLength: 4
+        region:
+          description: |-
+            Код области; other — другая страна; пустая строка — не указан
+
+            * `astana` - Астана
+            * `almaty` - Алматы
+            * `shymkent` - Шымкент
+            * `abai` - Абайская область
+            * `akmola` - Акмолинская область
+            * `aktobe` - Актюбинская область
+            * `almaty_region` - Алматинская область
+            * `atyrau` - Атырауская область
+            * `east_kz` - Восточно-Казахстанская область
+            * `zhambyl` - Жамбылская область
+            * `zhetysu` - Жетысуская область
+            * `west_kz` - Западно-Казахстанская область
+            * `karaganda` - Карагандинская область
+            * `kostanay` - Костанайская область
+            * `kyzylorda` - Кызылординская область
+            * `mangystau` - Мангистауская область
+            * `pavlodar` - Павлодарская область
+            * `north_kz` - Северо-Казахстанская область
+            * `turkestan` - Туркестанская область
+            * `ulytau` - Улытауская область
+            * `other` - Другая страна
+          oneOf:
+          - $ref: '#/components/schemas/RegionEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+    PatchedPanelLessonUpdateRequest:
+      type: object
+      properties:
+        title_kz:
+          type: string
+          minLength: 1
+        title_ru:
+          type: string
+        status:
+          allOf:
+          - $ref: '#/components/schemas/PublicationStatusEnum'
+          description: |-
+            published — только если урок готов к публикации
+
+            * `draft` - draft
+            * `review` - review
+            * `published` - published
+            * `archived` - archived
+        module_id:
+          type: integer
+          description: Перенести урок в другой модуль
+        position:
+          type: integer
+          description: Новая позиция в модуле, с 0
+    PatchedPanelLevelUpdateRequest:
+      type: object
+      properties:
+        title_kz:
+          type: string
+          minLength: 1
+        title_ru:
+          type: string
+          minLength: 1
+        description:
+          type: string
+        is_published:
+          type: boolean
+    PatchedPanelModuleUpdateRequest:
+      type: object
+      properties:
+        title_kz:
+          type: string
+          minLength: 1
+        title_ru:
+          type: string
+        emoji:
+          type: string
+          minLength: 1
+        color:
+          type: string
+          minLength: 1
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+    PatchedPanelRoleRequest:
+      type: object
+      properties:
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+    PatchedPanelWordWriteRequest:
+      type: object
+      properties:
+        kz:
+          type: string
+          minLength: 1
+        ru:
+          type: string
+          minLength: 1
+        transcription:
+          type: string
+        part_of_speech:
+          type: string
+        example_kz:
+          type: string
+        example_ru:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicationStatusEnum'
+        image_id:
+          type: integer
+          nullable: true
+          description: id из POST /api/panel/media/; null — убрать
+    PatchedProfileUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 80
+        level:
+          type: string
+          minLength: 1
+          description: Код уровня, например b2
+          maxLength: 4
+    PathLesson:
+      type: object
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        status:
+          allOf:
+          - $ref: '#/components/schemas/LessonProgressStatusEnum'
+          description: |-
+            locked / available / in_progress / completed
+
+            * `locked` - locked
+            * `available` - available
+            * `in_progress` - in_progress
+            * `completed` - completed
+        status_label:
+          type: string
+          description: Закрыт / Доступен / В процессе / Пройден
+        steps_total:
+          type: integer
+        steps_done:
+          type: integer
+        is_draft:
+          type: boolean
+          description: Черновик — виден только учителю и админу
+      required:
+      - code
+      - id
+      - is_draft
+      - status
+      - status_label
+      - steps_done
+      - steps_total
+      - title_kz
+      - title_ru
+    PathModule:
+      type: object
+      properties:
+        id:
+          type: integer
+        number:
+          type: integer
+        title_kz:
+          type: string
+        title_ru:
+          type: string
+        emoji:
+          type: string
+        color:
+          type: string
+        lessons:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathLesson'
+      required:
+      - color
+      - emoji
+      - id
+      - lessons
+      - number
+      - title_kz
+      - title_ru
+    Phone:
+      type: object
+      properties:
+        ipa:
+          type: string
+          description: ожидаемый звук, МФА
+        letter:
+          type: string
+          description: буква эталона
+        word:
+          type: string
+        w:
+          type: integer
+          description: номер слова в эталоне без пунктуации
+        pos:
+          type: integer
+          description: номер буквы в слове
+        score:
+          type: integer
+          description: '0…100: насколько звук похож на правильный'
+        heard_letter:
+          type: string
+          nullable: true
+          description: что прозвучало вместо него
+        start:
+          type: number
+          format: double
+          description: секунды от начала речи
+        end:
+          type: number
+          format: double
+      required:
+      - ipa
+      - letter
+      - pos
+      - score
+      - w
+      - word
+    Progress:
+      type: object
+      properties:
+        name:
+          type: string
+        level:
+          type: string
+          nullable: true
+        points:
+          type: integer
+        rank:
+          $ref: '#/components/schemas/Rank'
+        streak:
+          type: integer
+          description: Дней подряд
+        activeDays:
+          type: array
+          items:
+            type: string
+          description: Даты активности, YYYY-MM-DD
+        wordStats:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/WordStat'
+          description: Ключ — id слова
+        completedCardTopics:
+          type: array
+          items:
+            type: integer
+          description: id тем
+        quizBest:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Ключ — id темы
+        readTopics:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ReadTopic'
+          description: Ключ — id темы
+      required:
+      - activeDays
+      - completedCardTopics
+      - level
+      - name
+      - points
+      - quizBest
+      - rank
+      - readTopics
+      - streak
+      - wordStats
+    ProgressCall:
+      type: object
+      properties:
+        call_id:
+          type: string
+          format: uuid
+        lesson_id:
+          type: integer
+        title:
+          type: string
+        date:
+          type: string
+          format: date-time
+        score:
+          type: integer
+          nullable: true
+        skills:
+          type: object
+          additionalProperties:
+            type: integer
+          description: '{навык: 0…100}'
+      required:
+      - call_id
+      - date
+      - lesson_id
+      - score
+      - skills
+      - title
+    ProgressSkill:
+      type: object
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        value:
+          type: integer
+          description: среднее за последние 3 звонка
+        change:
+          type: integer
+          nullable: true
+          description: к 3 предыдущим; null — звонков мало
+        calls:
+          type: integer
+      required:
+      - calls
+      - change
+      - key
+      - name
+      - value
+    ProgressTotals:
+      type: object
+      properties:
+        calls:
+          type: integer
+        answers:
+          type: integer
+        speech_min:
+          type: number
+          format: double
+        days:
+          type: integer
+          description: дней со звонками
+      required:
+      - answers
+      - calls
+      - days
+      - speech_min
+    ProgressWeek:
+      type: object
+      properties:
+        week_start:
+          type: string
+          format: date
+          description: понедельник недели
+        calls:
+          type: integer
+        answers:
+          type: integer
+          description: проверенных ответов
+        wpm:
+          type: integer
+          nullable: true
+          description: средний темп, слов в минуту; null — не говорил
+        speech_min:
+          type: number
+          format: double
+          description: минут речи
+        long_pauses_per_10:
+          type: number
+          format: double
+          nullable: true
+          description: пауз ≥ 1,5 с на 10 ответов
+        score:
+          type: integer
+          nullable: true
+          description: средняя оценка звонков
+      required:
+      - answers
+      - calls
+      - long_pauses_per_10
+      - score
+      - speech_min
+      - week_start
+      - wpm
+    PublicationStatusEnum:
+      enum:
+      - draft
+      - review
+      - published
+      - archived
+      type: string
+      description: |-
+        * `draft` - draft
+        * `review` - review
+        * `published` - published
+        * `archived` - archived
     PublishRefused:
       type: object
       properties:
@@ -842,6 +6392,113 @@ components:
       required:
       - detail
       - readiness
+    Question:
+      type: object
+      properties:
+        id:
+          type: integer
+        text:
+          type: string
+        options:
+          type: array
+          items:
+            type: string
+      required:
+      - id
+      - options
+      - text
+    QuizResult:
+      type: object
+      properties:
+        question_id:
+          type: integer
+        correct_answer:
+          type: integer
+          nullable: true
+          description: Индекс правильного варианта
+        is_correct:
+          type: boolean
+      required:
+      - correct_answer
+      - is_correct
+      - question_id
+    QuizSubmitRequest:
+      type: object
+      properties:
+        answers:
+          type: array
+          items:
+            type: integer
+            nullable: true
+      required:
+      - answers
+    QuizSubmitResponse:
+      type: object
+      properties:
+        correct:
+          type: integer
+        total:
+          type: integer
+        best:
+          type: integer
+        gained:
+          type: integer
+        points:
+          type: integer
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuizResult'
+      required:
+      - best
+      - correct
+      - gained
+      - points
+      - results
+      - total
+    Rank:
+      type: object
+      properties:
+        title:
+          type: string
+          description: Звание на казахском
+        ru:
+          type: string
+        next:
+          type: string
+          nullable: true
+          description: Следующее звание; null — уже высшее
+        to_next:
+          type: integer
+          description: Баллов до следующего звания
+      required:
+      - next
+      - ru
+      - title
+      - to_next
+    ReadRequest:
+      type: object
+      properties:
+        module_id:
+          type: integer
+        section:
+          $ref: '#/components/schemas/SectionEnum'
+      required:
+      - module_id
+      - section
+    ReadTopic:
+      type: object
+      properties:
+        words:
+          type: boolean
+        grammar:
+          type: boolean
+        text:
+          type: boolean
+      required:
+      - grammar
+      - text
+      - words
     Readiness:
       type: object
       properties:
@@ -859,7 +6516,7 @@ components:
       type: object
       properties:
         key:
-          $ref: '#/components/schemas/KeyEnum'
+          $ref: '#/components/schemas/ReadinessItemKeyEnum'
         ok:
           type: boolean
         label:
@@ -868,6 +6525,66 @@ components:
       - key
       - label
       - ok
+    ReadinessItemKeyEnum:
+      enum:
+      - title_ru
+      - cards
+      - grammar
+      - text
+      - quiz
+      type: string
+      description: |-
+        * `title_ru` - title_ru
+        * `cards` - cards
+        * `grammar` - grammar
+        * `text` - text
+        * `quiz` - quiz
+    RegionEnum:
+      enum:
+      - astana
+      - almaty
+      - shymkent
+      - abai
+      - akmola
+      - aktobe
+      - almaty_region
+      - atyrau
+      - east_kz
+      - zhambyl
+      - zhetysu
+      - west_kz
+      - karaganda
+      - kostanay
+      - kyzylorda
+      - mangystau
+      - pavlodar
+      - north_kz
+      - turkestan
+      - ulytau
+      - other
+      type: string
+      description: |-
+        * `astana` - Астана
+        * `almaty` - Алматы
+        * `shymkent` - Шымкент
+        * `abai` - Абайская область
+        * `akmola` - Акмолинская область
+        * `aktobe` - Актюбинская область
+        * `almaty_region` - Алматинская область
+        * `atyrau` - Атырауская область
+        * `east_kz` - Восточно-Казахстанская область
+        * `zhambyl` - Жамбылская область
+        * `zhetysu` - Жетысуская область
+        * `west_kz` - Западно-Казахстанская область
+        * `karaganda` - Карагандинская область
+        * `kostanay` - Костанайская область
+        * `kyzylorda` - Кызылординская область
+        * `mangystau` - Мангистауская область
+        * `pavlodar` - Павлодарская область
+        * `north_kz` - Северо-Казахстанская область
+        * `turkestan` - Туркестанская область
+        * `ulytau` - Улытауская область
+        * `other` - Другая страна
     RegisterRequest:
       type: object
       properties:
@@ -887,16 +6604,405 @@ components:
       required:
       - email
       - password
+    ResultEnum:
+      enum:
+      - learned
+      - again
+      type: string
+      description: |-
+        * `learned` - learned
+        * `again` - again
+    Review:
+      type: object
+      properties:
+        grammar:
+          type: integer
+          description: 0…100
+        vocabulary:
+          type: integer
+          description: 0…100
+        corrected:
+          type: string
+          description: как сказать правильно и естественно
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewError'
+        comment:
+          type: string
+        checker:
+          allOf:
+          - $ref: '#/components/schemas/ReviewChecker'
+          description: 'кто проверял: модель и морфология'
+      required:
+      - comment
+      - corrected
+      - errors
+      - grammar
+      - vocabulary
+    ReviewCard:
+      type: object
+      properties:
+        id:
+          type: integer
+        kz:
+          type: string
+        ru:
+          type: string
+        module_id:
+          type: integer
+        hard:
+          type: boolean
+          description: 'Трудное слово: «ещё раз» не реже, чем «выучил», и хотя бы
+            дважды'
+        due_at:
+          type: string
+          format: date-time
+          description: Когда слово стало доступно для повторения (SM-2)
+        interval_days:
+          type: integer
+          description: Текущий интервал SM-2, дней
+      required:
+      - due_at
+      - hard
+      - id
+      - interval_days
+      - kz
+      - module_id
+      - ru
+    ReviewChecker:
+      type: object
+      properties:
+        provider:
+          type: string
+          description: local — модель на сервере Tildes, proxy — внешний прокси
+        model:
+          type: string
+        morph:
+          type: boolean
+          description: исправления проверены apertium-kaz
+        dropped:
+          type: integer
+          description: сколько исправлений модели отброшено проверкой
+        unknown_in_answer:
+          type: array
+          items:
+            type: string
+          description: слова ответа, которых нет в словаре apertium-kaz
+        seconds:
+          type: number
+          format: double
+      required:
+      - dropped
+      - model
+      - morph
+      - provider
+      - seconds
+      - unknown_in_answer
+    ReviewError:
+      type: object
+      properties:
+        wrong:
+          type: string
+          description: фрагмент ответа ученика
+        right:
+          type: string
+          description: как правильно
+        why:
+          type: string
+          description: объяснение по-русски
+        verified:
+          type: boolean
+          nullable: true
+          description: исправление проверено apertium-kaz; null — морфология недоступна
+      required:
+      - right
+      - why
+      - wrong
+    ReviewSummary:
+      type: object
+      properties:
+        due:
+          type: integer
+          description: Слов к повторению сейчас
+        next_due_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Ближайший будущий срок
+        next_count:
+          type: integer
+          description: Сколько слов на ближайший срок
+        total:
+          type: integer
+          description: Слов в расписании всего
+      required:
+      - due
+      - next_count
+      - next_due_at
+      - total
     RoleEnum:
       enum:
       - student
-      - editor
+      - teacher
       - admin
       type: string
       description: |-
         * `student` - student
-        * `editor` - editor
+        * `teacher` - teacher
         * `admin` - admin
+    ScenarioStatusEnum:
+      enum:
+      - draft
+      - published
+      type: string
+      description: |-
+        * `draft` - Черновик
+        * `published` - Опубликован
+    SectionEnum:
+      enum:
+      - words
+      - grammar
+      - text
+      type: string
+      description: |-
+        * `words` - words
+        * `grammar` - grammar
+        * `text` - text
+    Skill:
+      type: object
+      properties:
+        key:
+          $ref: '#/components/schemas/SkillKeyEnum'
+        name:
+          type: string
+        value:
+          type: integer
+          description: 0…100
+      required:
+      - key
+      - name
+      - value
+    SkillKeyEnum:
+      enum:
+      - vocabulary
+      - grammar
+      - pronunciation
+      - reading
+      - fluency
+      - answers
+      type: string
+      description: |-
+        * `vocabulary` - vocabulary
+        * `grammar` - grammar
+        * `pronunciation` - pronunciation
+        * `reading` - reading
+        * `fluency` - fluency
+        * `answers` - answers
+    SpeakingProgress:
+      type: object
+      properties:
+        weeks:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressWeek'
+        calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressCall'
+          description: последние звонки, от старого к новому
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressSkill'
+        weak:
+          $ref: '#/components/schemas/WeakSpots'
+        totals:
+          allOf:
+          - $ref: '#/components/schemas/ProgressTotals'
+          description: за период weeks
+      required:
+      - calls
+      - skills
+      - totals
+      - weak
+      - weeks
+    Step:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: id lesson_block — его передают в …/steps/{block_id}/complete/
+        type:
+          $ref: '#/components/schemas/StepTypeEnum'
+        title:
+          type: string
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StepStatusEnum'
+          description: |-
+            done — пройден, current — следующий, locked — после предыдущих
+
+            * `done` - done
+            * `current` - current
+            * `locked` - locked
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - completed_at
+      - id
+      - status
+      - title
+      - type
+    StepCompleteResponse:
+      type: object
+      properties:
+        step:
+          $ref: '#/components/schemas/Step'
+        lesson:
+          $ref: '#/components/schemas/LessonSummary'
+        lesson_completed:
+          type: boolean
+          description: true — этим шагом урок пройден
+        next_lesson:
+          allOf:
+          - $ref: '#/components/schemas/PathLesson'
+          nullable: true
+          description: Следующий урок уровня (после прохождения — открыт)
+      required:
+      - lesson
+      - lesson_completed
+      - next_lesson
+      - step
+    StepRefused:
+      type: object
+      properties:
+        detail:
+          type: string
+        step_id:
+          type: integer
+          description: Шаг, который нужно пройти раньше
+      required:
+      - detail
+    StepStatusEnum:
+      enum:
+      - done
+      - current
+      - locked
+      type: string
+      description: |-
+        * `done` - done
+        * `current` - current
+        * `locked` - locked
+    StepTypeEnum:
+      enum:
+      - words
+      - cards
+      - grammar
+      - text
+      - quiz
+      type: string
+      description: |-
+        * `words` - words
+        * `cards` - cards
+        * `grammar` - grammar
+        * `text` - text
+        * `quiz` - quiz
+    StudentScenario:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        lesson_id:
+          type: integer
+        title:
+          type: string
+          title: Название
+          maxLength: 200
+        intro:
+          type: string
+          title: Вступление
+        character:
+          allOf:
+          - $ref: '#/components/schemas/Character'
+          nullable: true
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudentStep'
+      required:
+      - character
+      - id
+      - lesson_id
+      - steps
+    StudentStep:
+      type: object
+      description: Шаг для ученика — без эталона ответа.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        type:
+          type: string
+        text_kz:
+          type: string
+          title: Реплика / текст (каз.)
+        text_ru:
+          type: string
+          title: Перевод
+        max_seconds:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          title: Длина ответа, с
+        audio_url:
+          type: string
+          format: uri
+          nullable: true
+          readOnly: true
+      required:
+      - audio_url
+      - id
+      - text_kz
+      - type
+    TempoEnum:
+      enum:
+      - slow
+      - normal
+      - fast
+      type: string
+      description: |-
+        * `slow` - slow
+        * `normal` - normal
+        * `fast` - fast
+    Text:
+      type: object
+      properties:
+        title:
+          type: string
+        paragraphs:
+          type: array
+          items:
+            type: string
+      required:
+      - paragraphs
+      - title
+    TextRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        paragraphs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      required:
+      - paragraphs
+      - title
     TokenResponse:
       type: object
       properties:
@@ -908,6 +7014,133 @@ components:
       required:
       - token
       - user
+    TtsAccepted:
+      type: object
+      properties:
+        accepted:
+          type: boolean
+          description: false — реплику уже изменили, озвучка устарела
+        tts_status:
+          type: string
+      required:
+      - accepted
+      - tts_status
+    TtsResultRequest:
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/TtsResultStatusEnum'
+        text:
+          type: string
+          minLength: 1
+          description: текст, который озвучен (сверяется с текущей репликой)
+        audio_b64:
+          type: string
+          default: ''
+          description: mp3 в base64
+        mime_type:
+          type: string
+          minLength: 1
+          default: audio/mpeg
+        duration_s:
+          type: number
+          format: double
+          nullable: true
+        model:
+          type: string
+          default: ''
+        error:
+          type: string
+          default: ''
+      required:
+      - status
+      - text
+    TtsResultStatusEnum:
+      enum:
+      - done
+      - failed
+      type: string
+      description: |-
+        * `done` - Готово
+        * `failed` - Ошибка
+    Turn:
+      type: object
+      properties:
+        step_id:
+          type: integer
+          nullable: true
+        type:
+          type: string
+        prompt_kz:
+          type: string
+        prompt_ru:
+          type: string
+        status:
+          type: string
+          description: missed | pending | done | failed
+        transcript:
+          type: string
+        score:
+          type: integer
+          nullable: true
+        ok:
+          type: boolean
+        error:
+          type: string
+          description: 'failed: почему ответ не проверен — текст для ученика'
+        examples:
+          type: array
+          items:
+            type: string
+          description: 'для вопроса: примеры хороших ответов'
+        hints:
+          type: array
+          items:
+            $ref: '#/components/schemas/Hint'
+          description: 3 подсказки по ответу
+        pace:
+          $ref: '#/components/schemas/Pace'
+        words:
+          type: array
+          items:
+            $ref: '#/components/schemas/WordOp'
+          description: 'read_aloud: сравнение с эталоном по словам'
+        letters:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/LetterStat'
+          description: 'read_aloud: казахские буквы эталона {буква: {total, ok}}'
+        letter_errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/LetterError'
+        cer:
+          type: number
+          format: double
+          description: 'read_aloud: доля ошибок по буквам'
+        phones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Phone'
+          description: 'read_aloud: оценка каждого звука эталона'
+        phones_score:
+          type: integer
+          description: 'read_aloud: средний балл звуков 0…100'
+        review:
+          allOf:
+          - $ref: '#/components/schemas/Review'
+          description: 'question: грамматика и лексика по проверке LLM'
+      required:
+      - error
+      - hints
+      - ok
+      - prompt_kz
+      - prompt_ru
+      - score
+      - status
+      - step_id
+      - transcript
+      - type
     User:
       type: object
       properties:
@@ -926,9 +7159,40 @@ components:
           type: string
           nullable: true
           description: Код текущего уровня, например b2
+        region:
+          description: |-
+            Пустая строка — не указан
+
+            * `astana` - Астана
+            * `almaty` - Алматы
+            * `shymkent` - Шымкент
+            * `abai` - Абайская область
+            * `akmola` - Акмолинская область
+            * `aktobe` - Актюбинская область
+            * `almaty_region` - Алматинская область
+            * `atyrau` - Атырауская область
+            * `east_kz` - Восточно-Казахстанская область
+            * `zhambyl` - Жамбылская область
+            * `zhetysu` - Жетысуская область
+            * `west_kz` - Западно-Казахстанская область
+            * `karaganda` - Карагандинская область
+            * `kostanay` - Костанайская область
+            * `kyzylorda` - Кызылординская область
+            * `mangystau` - Мангистауская область
+            * `pavlodar` - Павлодарская область
+            * `north_kz` - Северо-Казахстанская область
+            * `turkestan` - Туркестанская область
+            * `ulytau` - Улытауская область
+            * `other` - Другая страна
+          oneOf:
+          - $ref: '#/components/schemas/RegionEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        region_label:
+          type: string
+          description: Название региона по-русски
         is_staff:
           type: boolean
-          description: Сотрудник (admin / editor) — фронтенд ведёт его в админку
+          description: Сотрудник (admin / teacher) — фронтенд ведёт его в админку
         date_joined:
           type: string
           format: date-time
@@ -940,7 +7204,138 @@ components:
       - level
       - name
       - points
+      - region
+      - region_label
       - role
+    WeakFix:
+      type: object
+      properties:
+        code:
+          type: string
+        title:
+          type: string
+        count:
+          type: integer
+      required:
+      - code
+      - count
+      - title
+    WeakGrammar:
+      type: object
+      properties:
+        wrong:
+          type: string
+        right:
+          type: string
+        why:
+          type: string
+        date:
+          type: string
+          format: date-time
+      required:
+      - date
+      - right
+      - why
+      - wrong
+    WeakSkill:
+      type: object
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        value:
+          type: integer
+      required:
+      - key
+      - name
+      - value
+    WeakSound:
+      type: object
+      properties:
+        letter:
+          type: string
+        total:
+          type: integer
+        ok:
+          type: integer
+        rate:
+          type: integer
+          description: '% верных'
+      required:
+      - letter
+      - ok
+      - rate
+      - total
+    WeakSpots:
+      type: object
+      properties:
+        sounds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeakSound'
+          description: звуки с наименьшей долей верных за 30 дней
+        fixes:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeakFix'
+          description: частые подсказки «что исправить» за 30 дней
+        grammar:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeakGrammar'
+          description: последние грамматические ошибки
+        skill:
+          allOf:
+          - $ref: '#/components/schemas/WeakSkill'
+          nullable: true
+          description: самый слабый навык
+      required:
+      - fixes
+      - grammar
+      - skill
+      - sounds
+    Word:
+      type: object
+      properties:
+        id:
+          type: integer
+        kz:
+          type: string
+        ru:
+          type: string
+        module_id:
+          type: integer
+      required:
+      - id
+      - kz
+      - module_id
+      - ru
+    WordOp:
+      type: object
+      properties:
+        op:
+          $ref: '#/components/schemas/OpEnum'
+        ref:
+          type: string
+          nullable: true
+        hyp:
+          type: string
+          nullable: true
+      required:
+      - hyp
+      - op
+      - ref
+    WordStat:
+      type: object
+      properties:
+        learned:
+          type: integer
+        again:
+          type: integer
+      required:
+      - again
+      - learned
   securitySchemes:
     tokenAuth:
       type: apiKey

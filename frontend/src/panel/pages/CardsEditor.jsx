@@ -150,6 +150,12 @@ export default function CardsEditor() {
                       <td className="p-muted">{data.words.indexOf(w) + 1}</td>
                       <td>
                         <b>{w.kz}</b>
+                        {w.used_in > 1 && (
+                          <span className="p-muted p-small" title="Слово из общего словаря: правка изменит его во всех уроках">
+                            {' '}
+                            · ещё в {w.used_in - 1} ур.
+                          </span>
+                        )}
                       </td>
                       <td>{w.ru}</td>
                       <td className="p-muted">{w.part_of_speech || '—'}</td>
@@ -173,7 +179,7 @@ export default function CardsEditor() {
               {showAll ? 'Свернуть' : `Показать все ${words.length}`}
             </button>
           )}
-          <p className="p-muted p-small">CSV: kz;ru;part_of_speech;example_kz;example_ru — одна строка = одна карточка.</p>
+          <p className="p-muted p-small">CSV: kz;ru;part_of_speech;example_kz;example_ru — одна строка = одна карточка. Слово, которое уже есть в словаре, подключается к уроку, а не создаётся заново.</p>
         </section>
 
         <WordForm
@@ -257,6 +263,11 @@ function WordForm({ lessonId, word, moduleNumber, position, total, onSaved, onCa
           ))}
         </select>
       </div>
+      {word?.used_in > 1 && (
+        <p className="p-muted p-small">
+          Это слово есть ещё в {word.used_in - 1} {word.used_in - 1 === 1 ? 'уроке' : 'уроках'}: слово, перевод и примеры общие — правка изменит их везде. Статус — только у этого урока.
+        </p>
+      )}
       <label className="p-field">
         <span>Слово (қазақша)</span>
         <input value={form.kz} onChange={set('kz')} required />

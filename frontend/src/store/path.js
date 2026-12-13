@@ -1,23 +1,148 @@
-// Путь обучения: шаги урока и состояния уроков на карте (ТЗ, модуль M3).
-//
-// Пока на бэкенде нет таблицы user_step_progress (задача 10 в плане), статус шагов берём
-// из того, что сервер уже хранит:
-//   «Слова», «Грамматика», «Текст» — readTopics (POST /api/topics/read/)
-//   «Карточки» — completedCardTopics (POST /api/cards/complete/)
-//   «Тест» — quizBest (POST /api/modules/<id>/quiz/)
-//   «Звонок» — пока только в браузере (localStorage), API звонков — задача 17.
-//
-// В контенте B2 слова, грамматика, текст и тест модуля лежат в его первом уроке,
-// поэтому «играбельный» урок — первый в модуле, остальные уроки показываем как «скоро».
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '../api/client.js'
 
-export const STEPS = [
-  { id: 'words', title: 'Слова: знакомство', short: 'Слова', icon: 'book' },
-  { id: 'grammar', title: 'Грамматика', short: 'Грамматика', icon: 'grammar' },
-  { id: 'cards', title: 'Карточки: тренировка', short: 'Карточки', icon: 'cards' },
-  { id: 'text', title: 'Текст', short: 'Текст', icon: 'text' },
-  { id: 'quiz', title: 'Тест', short: 'Тест', icon: 'quiz' },
-  { id: 'call', title: 'Звонок с персонажем', short: 'Звонок', icon: 'phone' },
-]
+// Путь обучения (ТЗ, модуль M3) — на API бэкенда (backend/learning/path.py):
+//   GET  /api/levels/{code}/path/                     карта уровня: модули и уроки в 4 состояниях
+//   GET  /api/lessons/{id}/                           урок: шаги (пройден / текущий / закрыт) и материал
+//   POST /api/lessons/{id}/steps/{block_id}/complete/ шаг пройден → возврат на страницу урока с отметкой
+// Статусы считает сервер: первый урок уровня открыт всегда, следующий — после прохождения текущего,
+// шаги — строго по порядку. Звонок с персонажем — не шаг урока на сервере: он открывается после
+// всех шагов, история звонков пока хранится только в браузере (API звонков — задача 17).
+
+export const LEVEL = 'b2'
+
+/** Шаг урока на сервере — lesson_block: words | cards | grammar | text | quiz */
+export const STEP_META = {
+  words: { title: 'Слова: знакомство', short: 'Слова', icon: 'book' },
+  cards: { title: 'Карточки: тренировка', short: 'Карточки', icon: 'cards' },
+  grammar: { title: 'Грамматика', short: 'Грамматика', icon: 'grammar' },
+  text: { title: 'Текст', short: 'Текст', icon: 'text' },
+  quiz: { title: 'Тест', short: 'Тест', icon: 'quiz' },
+}
+export const CALL = { id: 'call', type: 'call', title: 'Звонок с персонажем', short: 'Звонок', icon: 'phone' }
+
+/** Статус урока на сервере → состояние узла на карте (LessonNode) */
+export const NODE_STATE = { locked: 'locked', available: 'available', in_progress: 'progress', completed: 'done' }
+
+const normWords = (words) => words.map((w) => ({ id: w.id, kz: w.kz, ru: w.ru, moduleId: w.module_id }))
+
+const normStep = (s) => ({ ...(STEP_META[s.type] || { title: s.title, short: s.title, icon: 'book' }), id: s.id, type: s.type, state: s.status, completedAt: s.completed_at })
+
+/** Краткие данные урока (карта, «следующий урок») */
+export const normLessonShort = (l) =>
+  l && {
+    id: l.id,
+    code: l.code,
+    title: l.title_kz,
+    titleRu: l.title_ru,
+    status: l.status,
+    state: NODE_STATE[l.status],
+    statusLabel: l.status_label,
+    stepsTotal: l.steps_total,
+    stepsDone: l.steps_done,
+    isDraft: l.is_draft,
+  }
+
+/** Урок целиком: шаги и материал в формате, который ждут страницы шагов */
+export const normLesson = (d) => ({
+  ...normLessonShort(d),
+  level: d.level,
+  module: { id: d.module.id, number: d.module.number, title: d.module.title_kz, titleRu: d.module.title_ru },
+  steps: d.steps.map(normStep),
+  words: normWords(d.words),
+  grammar: d.grammar && Object.keys(d.grammar).length ? d.grammar : null,
+  text: d.text,
+  questions: d.questions.map((q) => ({ id: q.id, q: q.text, options: q.options })),
+  nextLesson: normLessonShort(d.next_lesson),
+})
+
+const normPath = (d) => {
+  const modules = d.modules.map((m) => {
+    const lessons = m.lessons.map(normLessonShort)
+    return {
+      id: m.id,
+      number: m.number,
+      title: m.title_kz,
+      titleRu: m.title_ru,
+      emoji: m.emoji,
+      lessons,
+      done: lessons.filter((l) => l.status === 'completed').length,
+      locked: lessons.every((l) => l.status === 'locked'),
+    }
+  })
+  const all = modules.flatMap((m) => m.lessons.map((l) => ({ ...l, module: m })))
+  return {
+    level: d.level,
+    modules,
+    total: d.lessons_total,
+    completed: d.lessons_completed,
+    current: all.find((l) => l.id === d.current_lesson_id) || null,
+    seesEverything: d.sees_everything,
+  }
+}
+
+/** Загрузка с сервера: { data, error, reload } */
+function useRemote(load, deps) {
+  const [state, setState] = useState({ data: null, error: null })
+  const reload = useCallback(() => {
+    let alive = true
+    setState((s) => ({ ...s, error: null }))
+    load()
+      .then((data) => alive && setState({ data, error: null }))
+      .catch((error) => alive && setState({ data: null, error }))
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps)
+  useEffect(() => reload(), [reload])
+  return { ...state, reload }
+}
+
+/** Карта уровня */
+export function useLevelPath(level = LEVEL) {
+  return useRemote(() => api.levelPath(level).then(normPath), [level])
+}
+
+/**
+ * Урок по id. error.status: 403 — урок закрыт, 404 — нет такого (или черновик).
+ * id = null — ничего не грузим (например, «Продолжить», когда всё пройдено).
+ */
+export function useLesson(id) {
+  return useRemote(() => (id ? api.lesson(id).then(normLesson) : Promise.resolve(null)), [id])
+}
+
+/** Ссылка на шаг урока */
+export const stepLink = (lessonId, stepId) => (stepId === 'call' ? `/lessons/${lessonId}/call` : `/lessons/${lessonId}/step/${stepId}`)
+
+/** Текущий шаг урока (первый непройденный) */
+export const currentStep = (lesson) => lesson?.steps.find((s) => s.state === 'current') || null
+
+export const stepMeta = (s, lesson, quizBest) => {
+  switch (s.type) {
+    case 'words':
+      return `${lesson.words.length} слов с переводом`
+    case 'grammar':
+      return lesson.grammar?.title || 'Правило урока'
+    case 'cards':
+      return `${lesson.words.length} карточек · «Я выучил» +10, «Учить ещё раз» +2`
+    case 'text':
+      return lesson.text?.title ? `${lesson.text.title} · абзацев: ${lesson.text.paragraphs.length}` : 'Текст для чтения'
+    case 'quiz': {
+      const best = quizBest[lesson.module.id]
+      const n = lesson.questions.length
+      return `${n} вопросов${best != null ? ` · лучший результат ${best}/${n}` : ' · +5 за правильный ответ'}`
+    }
+    case 'call':
+      return '5 вопросов голосом · разбор речи в конце · открывается после всех шагов'
+    default:
+      return ''
+  }
+}
+
+// ---------- Звонки ----------
+// История звонков — на сервере (GET /api/calls/). В браузере храним отметку «звонок урока был»:
+// по ней шаг «Звонок» на карте урока показывается пройденным (в т.ч. для демо-звонков без сервера).
 
 const CALLS_KEY = (uid) => `tildes-calls-${uid}`
 
@@ -29,98 +154,42 @@ export function loadCalls(uid) {
   }
 }
 
-/** Отметить звонок урока завершённым (история — для страницы «Звонки») */
-export function saveCall(uid, moduleId, answers) {
-  const list = loadCalls(uid)
-  list.unshift({ moduleId, at: new Date().toISOString(), answers, score: 78 })
+function storeCalls(uid, list) {
   try {
     localStorage.setItem(CALLS_KEY(uid), JSON.stringify(list.slice(0, 30)))
   } catch {
     /* приватный режим */
   }
+}
+
+/** Отметить звонок урока завершённым. callId — звонок на сервере (null — демо-звонок), score — когда готов разбор */
+export function saveCall(uid, lesson, answers, { callId = null, score = null } = {}) {
+  const list = loadCalls(uid)
+  list.unshift({
+    lessonId: lesson.id,
+    moduleId: lesson.module.id,
+    title: `${lesson.code} · ${lesson.title}`,
+    at: new Date().toISOString(),
+    answers,
+    callId,
+    score,
+  })
+  storeCalls(uid, list)
   return list
 }
 
-/** Какие шаги урока пройдены: { words: true, ... } */
-export function stepDone(m, progress, calls) {
-  const read = progress.readTopics[m.id] || {}
-  return {
-    words: !!read.words,
-    grammar: !!read.grammar,
-    cards: progress.completedCardTopics.includes(m.id),
-    text: !!read.text,
-    quiz: progress.quizBest[m.id] != null,
-    call: calls.some((c) => c.moduleId === m.id),
+/** Разбор звонка готов — запомнить оценку */
+export function saveCallScore(uid, callId, score) {
+  const list = loadCalls(uid)
+  const call = list.find((c) => c.callId === callId)
+  if (call && call.score !== score) {
+    call.score = score
+    storeCalls(uid, list)
   }
 }
 
-/** Шаги с состояниями done | current | locked. Шаги идут строго по порядку. */
-export function lessonSteps(m, progress, calls) {
-  const done = stepDone(m, progress, calls)
-  let currentFound = false
-  return STEPS.map((s) => {
-    if (done[s.id]) return { ...s, state: 'done' }
-    if (!currentFound) {
-      currentFound = true
-      return { ...s, state: 'current' }
-    }
-    return { ...s, state: 'locked' }
-  })
+/** Звонок урока: done — уже был, current — урок пройден, можно звонить, locked — сначала шаги */
+export function callState(lesson, calls) {
+  if (calls.some((c) => c.lessonId === lesson.id)) return 'done'
+  return lesson.status === 'completed' && lesson.steps.length > 0 ? 'current' : 'locked'
 }
-
-export const stepMeta = (s, m, progress) => {
-  switch (s.id) {
-    case 'words':
-      return `${m.words.length} слов с переводом`
-    case 'grammar':
-      return m.grammar?.title || 'Правило урока'
-    case 'cards':
-      return `${m.words.length} карточек · «Я выучил» +10, «Учить ещё раз» +2`
-    case 'text':
-      return m.text?.title ? `${m.text.title} · ${m.text.paragraphs.length} абзаца` : 'Текст для чтения'
-    case 'quiz': {
-      const best = progress.quizBest[m.id]
-      return `${m.questions.length} вопросов${best != null ? ` · лучший результат ${best}/${m.questions.length}` : ' · +5 за правильный ответ'}`
-    }
-    case 'call':
-      return '5 вопросов голосом · разбор речи в конце · +20'
-    default:
-      return ''
-  }
-}
-
-/**
- * Карта уровня: для каждого модуля — уроки с состояниями.
- * locked | available | progress | done | soon
- */
-export function levelPath(modules, progress, calls) {
-  let prevDone = true
-  return modules.map((m, mi) => {
-    const steps = lessonSteps(m, progress, calls)
-    const doneCount = steps.filter((s) => s.state === 'done').length
-    let state
-    if (doneCount === STEPS.length) state = 'done'
-    else if (doneCount > 0) state = 'progress'
-    else state = prevDone ? 'available' : 'locked'
-    prevDone = state === 'done'
-    const lessons = (m.lessons.length ? m.lessons : [m.title]).map((title, li) => ({
-      key: `${m.id}-${li}`,
-      code: `${m.number}.${li + 1}`,
-      title,
-      playable: li === 0,
-      state: li === 0 ? state : 'soon',
-      progress: li === 0 ? doneCount / STEPS.length : 0,
-      current: li === 0 ? steps.find((s) => s.state === 'current') : null,
-      stepIndex: doneCount,
-    }))
-    return { m, index: mi, steps, doneCount, state, lessons, locked: state === 'locked' }
-  })
-}
-
-/** Урок, который ученик проходит сейчас (для карточки «Продолжить») */
-export function currentLesson(path) {
-  return path.find((p) => p.state === 'progress') || path.find((p) => p.state === 'available') || null
-}
-
-/** Ссылка на шаг урока */
-export const stepLink = (moduleId, stepId) => (stepId === 'call' ? `/lessons/${moduleId}/call` : `/lessons/${moduleId}/step/${stepId}`)

@@ -8,7 +8,10 @@ import './panel.css'
 
 // Каркас админ-панели по макету Figma: меню слева, сверху хлебные крошки, поиск и уровень.
 
-const ROLE = { admin: 'админ', editor: 'учитель', teacher: 'учитель', student: 'ученик' }
+const ROLE = { admin: 'админ', teacher: 'учитель', student: 'ученик' }
+
+// Разделы только для администратора: учитель не видит их в меню и не может открыть по ссылке
+const ADMIN_ONLY = ['/admin/users', '/admin/online', '/admin/audit']
 
 export default function PanelLayout() {
   const { status, user, logout } = useAuth()
@@ -28,6 +31,8 @@ export default function PanelLayout() {
   }
   if (status !== 'user') return <Navigate to="/auth" replace state={{ from: location.pathname }} />
   if (!user.is_staff) return <Navigate to="/home" replace />
+  const isAdmin = user.role === 'admin'
+  if (!isAdmin && ADMIN_ONLY.some((p) => location.pathname.startsWith(p))) return <Navigate to="/admin" replace />
 
   const onLogout = async () => {
     await logout()
@@ -41,7 +46,7 @@ export default function PanelLayout() {
           <span className="logo-mark">T</span>
           <span>
             <b>Tildes</b>
-            <small>{user.role === 'admin' ? 'Админ-панель' : 'Кабинет учителя'}</small>
+            <small>{isAdmin ? 'Админ-панель' : 'Кабинет учителя'}</small>
           </span>
         </Link>
 
@@ -50,13 +55,15 @@ export default function PanelLayout() {
           <NavLink to="/admin" end className="p-nav-link">
             <Icon name="grid" size={18} /> Дашборд
           </NavLink>
-          <NavLink to="/admin/online" className="p-nav-link">
-            <Icon name="eye" size={18} /> Онлайн <span className="p-nav-count">5</span>
-          </NavLink>
-          {user.role === 'admin' && (
-            <NavLink to="/admin/users" className="p-nav-link">
-              <Icon name="users" size={18} /> Пользователи
-            </NavLink>
+          {isAdmin && (
+            <>
+              <NavLink to="/admin/online" className="p-nav-link">
+                <Icon name="eye" size={18} /> Онлайн <span className="p-nav-count">5</span>
+              </NavLink>
+              <NavLink to="/admin/users" className="p-nav-link">
+                <Icon name="users" size={18} /> Пользователи
+              </NavLink>
+            </>
           )}
           <span className="p-nav-group">Контент</span>
           <NavLink to="/admin/levels" className={({ isActive }) => `p-nav-link ${isActive || location.pathname.startsWith('/admin/lessons') ? 'active' : ''}`}>
@@ -68,10 +75,14 @@ export default function PanelLayout() {
           <NavLink to="/admin/ai" className="p-nav-link">
             <Icon name="sparkle" size={18} /> ИИ-проверка
           </NavLink>
-          <span className="p-nav-group">Система</span>
-          <NavLink to="/admin/audit" className="p-nav-link">
-            <Icon name="clock" size={18} /> Журнал действий
-          </NavLink>
+          {isAdmin && (
+            <>
+              <span className="p-nav-group">Система</span>
+              <NavLink to="/admin/audit" className="p-nav-link">
+                <Icon name="clock" size={18} /> Журнал действий
+              </NavLink>
+            </>
+          )}
         </nav>
 
         <div className="p-user">

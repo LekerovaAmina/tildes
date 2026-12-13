@@ -6,3 +6,10 @@ python-dotenv>=1.0,<2
 psycopg[binary]>=3.1,<4
 # OpenAPI-схема и Swagger UI: /api/schema/, /api/docs/
 drf-spectacular>=0.28,<0.29
+# Вход через Google: проверка id_token (learning/auth.py)
+google-auth>=2.30,<3
+requests>=2.32,<3
+# Очередь задач для ИИ-сервиса (learning/ai.py): брокер — Redis
+celery[redis]>=5.4,<6
+# Сервер приложения на проде (infra/docker-compose.prod.yml)
+gunicorn>=23,<24

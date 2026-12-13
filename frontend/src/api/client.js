@@ -96,6 +96,44 @@ async function upload(path, file) {
   return data
 }
 
+// multipart-запрос от ученика (запись ответа в звонке): токен или X-Device-Id, как у request()
+async function sendForm(path, fields) {
+  const form = new FormData()
+  for (const [k, v] of Object.entries(fields)) {
+    if (v == null) continue
+    if (Array.isArray(v)) form.append(k, v[0], v[1])  // [blob, имя файла]
+    else form.append(k, v)
+  }
+  const headers = { 'X-Device-Id': deviceId() }
+  const token = getToken()
+  if (token) headers.Authorization = `Token ${token}`
+  const res = await fetch(`${BASE}/api${path}`, { method: 'POST', headers, body: form })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) {
+    const err = new Error(`API POST ${path}: ${res.status}`)
+    err.status = res.status
+    err.data = data
+    throw err
+  }
+  return data
+}
+
+// GET, который возвращает и код ответа: разбор звонка отвечает 202, пока ИИ проверяет ответы
+async function requestWithStatus(path) {
+  const headers = { 'X-Device-Id': deviceId() }
+  const token = getToken()
+  if (token) headers.Authorization = `Token ${token}`
+  const res = await fetch(`${BASE}/api${path}`, { headers })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) {
+    const err = new Error(`API GET ${path}: ${res.status}`)
+    err.status = res.status
+    err.data = data
+    throw err
+  }
+  return { status: res.status, data }
+}
+
 // Изменяющие запросы (ответы на карточки и т.п.) отправляем строго по очереди:
 // порядок сохраняется, и бэкенд не получает пачку одновременных записей.
 let writeQueue = Promise.resolve()
@@ -112,22 +150,55 @@ export const api = {
     request('/auth/login/', { method: 'POST', body: { email, password } }).then((r) => (setToken(r.token), r)),
   logout: () => request('/auth/logout/', { method: 'POST' }).finally(() => setToken(null)),
   me: () => request('/auth/me/'),
+  // Вход через Google: client_id для кнопки и обмен id_token на наш токен (X-Device-Id переносит анонимный прогресс)
+  googleConfig: () => request('/auth/google/'),
+  google: (idToken) => request('/auth/google/', { method: 'POST', body: { id_token: idToken } }).then((r) => (setToken(r.token), r)),
+  // Восстановление пароля: письмо со ссылкой, затем новый пароль по uid и token из ссылки
+  passwordReset: (email) => request('/auth/password/reset/', { method: 'POST', body: { email } }),
+  passwordResetConfirm: (data) => request('/auth/password/reset/confirm/', { method: 'POST', body: data }),
+  // Профиль: { name?, level?, region? } → { user }
+  updateMe: (data) => write('/me/', data, 'PATCH'),
   levels: () => request('/levels/'),
   modules: (level = 'b2') => request(`/levels/${level}/modules/`),
   content: (level = 'b2') => request(`/levels/${level}/content/`),
   module: (id) => request(`/modules/${id}/`),
   submitQuiz: (id, answers) => write(`/modules/${id}/quiz/`, { answers }),
+  // Путь по урокам (backend/learning/path.py): карта уровня, урок с шагами, «шаг пройден»
+  levelPath: (level = 'b2') => request(`/levels/${level}/path/`),
+  lesson: (id) => request(`/lessons/${id}/`),
+  completeStep: (lessonId, stepId) => write(`/lessons/${lessonId}/steps/${stepId}/complete/`),
   reviewDeck: (size = 20) => request(`/cards/review/?size=${size}`),
+  reviewSummary: () => request('/cards/review/summary/'),
   answerCard: (wordId, result) => write('/cards/answer/', { word_id: wordId, result }),
   completeTopic: (moduleId = null) => write('/cards/complete/', { module_id: moduleId }),
+  // Старый прогресс по темам: фронтенд перешёл на шаги уроков (completeStep), эндпоинт пока остаётся на сервере
   markRead: (moduleId, section) => write('/topics/read/', { module_id: moduleId, section }),
   progress: () => request('/progress/'),
   updateProfile: (data) => write('/progress/', data, 'PATCH'),
   resetProgress: () => write('/progress/reset/'),
-  leaderboard: () => request('/leaderboard/'),
+  // { region?, limit? } → { region, total, top: [{place, name, points, region_label, me}], me: {place, points} | null }
+  leaderboard: ({ region = '', limit = 100 } = {}) => request(`/leaderboard/?${new URLSearchParams({ region, limit })}`),
+  // Звонки с персонажем (backend/speaking): согласие на запись голоса, сценарий урока, звонок, ответы, разбор
+  voiceConsent: () => request('/speaking/consent/'),
+  acceptVoiceConsent: () => request('/speaking/consent/', { method: 'POST' }),
+  revokeVoiceConsent: () => request('/speaking/consent/', { method: 'DELETE' }),
+  callScenario: (lessonId) => request(`/lessons/${lessonId}/scenario/`),
+  calls: () => request('/calls/'),
+  speakingProgress: (weeks = 8) => request(`/progress/speaking/?weeks=${weeks}`),
+  startCall: (lessonId) => request('/calls/', { method: 'POST', body: { lesson_id: lessonId } }),
+  // ответ на шаг: запись уходит в очередь ИИ, сервер отвечает 202 сразу
+  uploadCallAnswer: (callId, stepId, blob, durationS) =>
+    sendForm(`/calls/${callId}/answers/`, {
+      step_id: stepId,
+      duration_s: durationS.toFixed(2),
+      audio: [blob, `answer.${(blob.type.split('/')[1] || 'webm').split(';')[0]}`],
+    }),
+  finishCall: (callId) => request(`/calls/${callId}/finish/`, { method: 'POST' }),
+  // { status: 200 | 202, data: разбор } — 202, пока ИИ проверяет ответы
+  callReport: (callId) => requestWithStatus(`/calls/${callId}/report/`),
 }
 
-// API админ-панели (backend/learning/panel_api.py) — только для admin / editor
+// API админ-панели (backend/learning/panel_api.py) — только для admin / teacher
 const send = (path, method, body) => request(path, { method, body })
 export const panelApi = {
   dashboard: (level = 'B2') => request(`/panel/dashboard/?level=${level}`),
@@ -158,4 +229,15 @@ export const panelApi = {
   saveGrammar: (lessonId, data) => send(`/panel/lessons/${lessonId}/grammar/`, 'PUT', data),
   textQuiz: (lessonId) => request(`/panel/lessons/${lessonId}/text-quiz/`),
   saveTextQuiz: (lessonId, data) => send(`/panel/lessons/${lessonId}/text-quiz/`, 'PUT', data),
+  // Сценарий звонка урока (backend/speaking/panel.py)
+  scenarios: () => request('/panel/scenarios/'),
+  aiQueue: () => request('/panel/ai/'),
+  scenario: (lessonId) => request(`/panel/lessons/${lessonId}/scenario/`),
+  saveScenario: (lessonId, data) => send(`/panel/lessons/${lessonId}/scenario/`, 'PUT', data),
+  revoiceScenario: (lessonId) => send(`/panel/lessons/${lessonId}/scenario/tts/`, 'POST', {}),
+  // Только админ (IsAdmin): пользователи и онлайн
+  users: ({ q = '', role = '' } = {}) => request(`/panel/users/?${new URLSearchParams({ q, role })}`),
+  user: (id) => request(`/panel/users/${id}/`),
+  setUserRole: (id, role) => send(`/panel/users/${id}/role/`, 'PATCH', { role }),
+  online: () => request('/panel/online/'),
 }
